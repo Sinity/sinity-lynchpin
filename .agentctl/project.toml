@@ -29,7 +29,7 @@ cache = "tree+environment"
 [operations.test]
 description = "Run selected tests; pass pytest paths or -k expressions after --"
 exec = ["pytest", "-q"]
-pool = "pytest"
+pool = "normal"
 result = "exit"
 cache = "tree+environment"
 
