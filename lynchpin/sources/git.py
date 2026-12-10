@@ -34,7 +34,7 @@ from ..core.coverage import CoverageBounds
 from ..core.parse import in_date_range, parse_date_from_any
 from ..core.primitives import logical_date
 from ..core.source import read_jsonl_with
-from ..core.projects import ALL_PROJECTS
+from ..core.projects import ALL_PROJECTS, PROJECT_ROOT, project_path
 from .github import (
     GitHubItem,
     extract_commit_refs,
@@ -104,7 +104,6 @@ __all__ = [
     "summarize_commit_activity",
 ]
 
-_PROJECT_ROOT = Path("/realm/project")
 _KNOWN_PREFIXES = frozenset(
     {"feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci", "build", "style"}
 )
@@ -1186,7 +1185,11 @@ def _extract_coauthor(line: str) -> str | None:
 
 def _repo_path(repo: str) -> Path:
     p = Path(repo)
-    return p if p.is_absolute() else _PROJECT_ROOT / repo
+    if p.is_absolute():
+        return p
+    if p.parts and p.parts[0] in ALL_PROJECTS and p.parts[1:] == ("repo",):
+        return project_path(p.parts[0])
+    return PROJECT_ROOT / p
 
 
 def _parse_prefix(subject: str) -> str:

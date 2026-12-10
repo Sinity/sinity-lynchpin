@@ -2590,7 +2590,7 @@ def _keylog_analysis_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
         authority=contract.authority,
         query_surface=contract.query_surface,
         materialized_paths=(path,),
-        raw_roots=(cfg.keylog_root, Path("/realm/project/sinnix/repo/modules/features/desktop/hyprland")),
+        raw_roots=(cfg.keylog_root, cfg.sinnix_root / "modules/features/desktop/hyprland"),
         row_count=_int_or_none(payload.get("source_event_count")),
         first_date=first,
         last_date=last,

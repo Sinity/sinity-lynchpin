@@ -39,7 +39,7 @@ from lynchpin.core.io import resolve_analysis_path
 from .claim_calibration import write_claim_calibration
 from .ecosystem import cli as ecosystem_cli
 from .google_takeout_mining import write_google_takeout_retrospective
-from .keylog import write_keylog_analysis
+from .keylog import DEFAULT_HYPRLAND_BINDINGS, write_keylog_analysis
 from .machine.attribution import export_below_windows_for_pressure_episodes, write_below_attribution_analysis
 from .machine.attribution_candidates import write_machine_attribution_candidates
 from .machine.baselines import write_machine_observational_baselines
@@ -826,7 +826,7 @@ def _register_misc(app: typer.Typer) -> None:
         start: str = typer.Option(..., "--start"),
         end: str = typer.Option(..., "--end"),
         bindings: str = typer.Option(
-            "/realm/project/sinnix/repo/modules/features/desktop/hyprland/bindings.nix",
+            str(DEFAULT_HYPRLAND_BINDINGS),
             "--bindings",
         ),
         out: str | None = typer.Option(None, "--out"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from typing import Callable, Optional
 
 ProjectClassifier = Callable[[str], Optional[str]]
 PROJECT_ROOT = Path("/realm/project")
+# Raw paths recorded before a move still identify their original project.
+PROJECT_DIRECTORY_MARKERS = ("/development/project/", "/realm/project/", "/realm/projects/")
 
 
 @dataclass(frozen=True)
@@ -180,7 +183,7 @@ def canonical_project_name(value: object, *, include_inactive: bool = False) -> 
     text = text.rstrip("/").removesuffix(".git")
     text = text.split("#", 1)[0]
 
-    marker = next((root for root in ("/realm/project/", "/realm/projects/") if root in text), None)  # sinnix-path: pattern
+    marker = next((root for root in PROJECT_DIRECTORY_MARKERS if root in text), None)
     if marker is not None:
         rel = text.split(marker, 1)[1]
         head = rel.split("/", 1)[0]
@@ -260,7 +263,12 @@ def project_for_checkout_name(name: str) -> str | None:
 def project_path(name: str) -> Path:
     """Return the canonical local checkout path for a registered project."""
     entry = ALL_PROJECTS[name]
-    path = Path(entry.path)
+    configured = None
+    if name in {"sinnix", "sinex", "polylogue"}:
+        configured = os.environ.get(f"{name.upper()}_ROOT")
+    if name == "sinnix":
+        configured = os.environ.get("LYNCHPIN_SINNIX_ROOT", configured)
+    path = Path(configured or entry.path)
     if not path.is_absolute():
         path = PROJECT_ROOT / path / "repo"
     return path.resolve()

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .projects import ALL_PROJECTS, canonical_project_name
+from .projects import ALL_PROJECTS, PROJECT_DIRECTORY_MARKERS, canonical_project_name
 
 # Closed vocabulary of activity modes produced by the classify cascade.
 # Every branch in ``classify()`` must assign one of these literals; mypy will
@@ -213,7 +213,7 @@ def _project_from_path(text: str) -> str | None:
     if "://" in text and not text.startswith("file://"):
         return None
     normalized = text.replace("\\", "/")
-    if any(root in normalized for root in ("/realm/projects/", "/realm/project/")):  # sinnix-path: pattern
+    if any(root in normalized for root in PROJECT_DIRECTORY_MARKERS):
         return canonical_project_name(normalized)
 
     if not text.startswith(("/", "~", ".")):

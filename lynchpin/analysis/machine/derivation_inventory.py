@@ -199,7 +199,7 @@ def _package_attrs(root: Path, *, system: str, evaluator: NixEval, flake_base: s
 def _default_roots() -> tuple[tuple[str, Path], ...]:
     cfg = get_config()
     return (
-        ("sinex", Path("/realm/project/sinex/repo")),
+        ("sinex", project_path("sinex")),
         ("polylogue", project_path("polylogue")),
         ("sinity-lynchpin", cfg.repo_root),
     )

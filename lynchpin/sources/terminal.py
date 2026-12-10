@@ -17,7 +17,7 @@ from typing import Iterator, Optional, Union
 
 from ..core.config import get_config
 from ..core.parse import as_local, in_date_range
-from ..core.projects import canonical_project_name
+from ..core.projects import PROJECT_DIRECTORY_MARKERS, canonical_project_name
 from ..core.primitives import TopN, group_by_gap, date_to_dt_range, logical_date
 
 __all__ = [
@@ -229,7 +229,6 @@ def _commands_from_ndjson(path: Path) -> Iterator[AtuinCommand]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 _LAST_CMD_FALLBACK = timedelta(seconds=5)
-_PROJECT_RE = re.compile(r"/realm/projects?/([^/]+)")  # sinnix-path: pattern
 
 
 def shell_sessions(
@@ -266,8 +265,9 @@ def shell_sessions(
 
 
 def _extract_project(cwd: str) -> Optional[str]:
-    m = _PROJECT_RE.search(cwd)
-    return canonical_project_name(m.group(1)) if m else None
+    if any(root in cwd for root in PROJECT_DIRECTORY_MARKERS):
+        return canonical_project_name(cwd)
+    return None
 
 
 def _categorise_command(cwd: str) -> str:
@@ -276,7 +276,7 @@ def _categorise_command(cwd: str) -> str:
         return "development:sinex"
     if "sinnix" in lowered:
         return "infrastructure:sinnix"
-    if any(root in lowered for root in ("/realm/project/", "/realm/projects/")):  # sinnix-path: pattern
+    if any(root in lowered for root in PROJECT_DIRECTORY_MARKERS):
         return "development:other"
     if lowered.startswith(("/realm/home", "/home")):  # sinnix-path: pattern
         return "home"

@@ -71,16 +71,13 @@
   },
   "canonical_date": "2026-03-06",
   "polylogue": {
-    "branch": "HEAD",
-    "repo": "/realm/project/polylogue/repo"
+    "branch": "HEAD"
   },
   "sinex": {
-    "branch": "HEAD",
-    "repo": "/realm/project/sinex/repo"
+    "branch": "HEAD"
   },
   "sinnix": {
-    "branch": "HEAD",
-    "repo": "/realm/project/sinnix/repo"
+    "branch": "HEAD"
   },
   "sinity-lynchpin": {
     "branch": "HEAD",

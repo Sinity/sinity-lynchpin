@@ -13,6 +13,7 @@ from ...core.io import (
     resolve_artifact_path,
     resolve_repo_path,
 )
+from ...core.projects import ALL_PROJECTS, project_path
 
 JsonObject = dict[str, Any]
 
@@ -25,6 +26,9 @@ def load_analysis_spec(spec_path: str | PathLike[str]) -> JsonObject:
             expected="dict",
             source=str(spec_path),
         )
+    for name, settings in data.items():
+        if name in ALL_PROJECTS and isinstance(settings, dict) and "repo" not in settings:
+            settings["repo"] = str(project_path(name))
     return cast(JsonObject, data)
 
 

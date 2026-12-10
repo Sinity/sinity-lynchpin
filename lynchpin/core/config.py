@@ -5,7 +5,7 @@ their default filesystem roots. The important boundaries are:
 
 - local app state under `~/.local/share/...` for ActivityWatch and Atuin,
 - canonical raw and processed exports under `/realm/...`,
-- local repos under `/realm/project/...`,
+- local repositories through the project registry,
 - repo-local generated registries, datasets, and archives under `.lynchpin/`.
 
 If a stable source root changes, update this module and the consuming source
@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+from .projects import project_path
 
 # Placeholder for capture roots whose placement registry is unavailable.
 _UNRESOLVED_CAPTURE_ROOT = Path("/nonexistent/lynchpin-unresolved-capture-root")
@@ -191,7 +193,7 @@ class LynchpinConfig:
         health_root = Path(os.environ.get("LYNCHPIN_HEALTH_ROOT", data_root / "health"))
         derived_root = Path(os.environ.get("LYNCHPIN_DERIVED_ROOT", data_root / "state/lynchpin/products"))
         libraries_root = Path(os.environ.get("LYNCHPIN_LIBRARIES_ROOT", "/realm/library"))
-        sinnix_root = Path(os.environ.get("LYNCHPIN_SINNIX_ROOT", "/realm/project/sinnix/repo"))
+        sinnix_root = project_path("sinnix")
         local_root = _default_local_root(repo_root, os.environ.get("LYNCHPIN_LOCAL_ROOT"))
         generated_root = _non_legacy_generated_path(
             os.environ.get("LYNCHPIN_GENERATED_ROOT"), local_root / "generated"

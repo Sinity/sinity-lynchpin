@@ -6,6 +6,8 @@ from lynchpin.core.projects import canonical_project_name, project_path, project
 def test_canonical_project_name_accepts_known_active_paths():
     assert canonical_project_name("/realm/project/sinex-target-vision/README.md") == "sinex-target-vision"
     assert canonical_project_name("https://github.com/Sinity/polylogue.git") == "polylogue"
+    assert canonical_project_name("/work-volume/development/project/sinnix/repo/flake.nix") == "sinnix"
+    assert canonical_project_name("/realm/project/sinnix/repo/flake.nix") == "sinnix"
 
 
 def test_canonical_project_name_rejects_non_project_fragments():
@@ -33,3 +35,8 @@ def test_project_profiles_use_registered_paths():
 
     assert profiles["sinex"].path == project_path("sinex")
     assert "legacy-project" not in profiles
+
+
+def test_project_profiles_follow_configured_checkout(monkeypatch, tmp_path):
+    monkeypatch.setenv("SINEX_ROOT", str(tmp_path / "sinex"))
+    assert project_profiles()["sinex"].path == tmp_path / "sinex"
