@@ -674,18 +674,14 @@ def test_project_and_evidence_routes_label_source_modes(
         lambda **_kwargs: {
             "rows": [], "refresh_id": "rid", "publication_id": "pub", "limit": 3,
             "offset": 0, "returned_count": 0, "truncated": False, "next_offset": None,
-        },
-    )
-    monkeypatch.setattr(
-        "lynchpin.mcp.tools.public._project_day_timeline_meta",
-        lambda **_kwargs: {
-            "source_mode": "substrate",
-            "refresh_id": "rid",
-            "coverage_start": "2026-06-01",
-            "coverage_end": "2026-06-30",
-            "coverage_row_count": 2,
-            "matched_row_count": 0,
-            "freshness_warning": "requested end exceeds materialized project-day correlation coverage",
+            "coverage": {
+                "source_mode": "substrate",
+                "coverage_start": "2026-06-01",
+                "coverage_end": "2026-06-30",
+                "coverage_row_count": 2,
+                "matched_row_count": 0,
+                "freshness_warning": "requested end exceeds materialized project-day correlation coverage",
+            },
         },
     )
 
@@ -739,32 +735,6 @@ def test_claims_route_passes_pagination_offset(monkeypatch: pytest.MonkeyPatch) 
     }]
 
 
-def test_timeline_metadata_observes_the_generation_returned_after_refresh(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    state = {"refresh_id": "old"}
-
-    def read_rows(**_kwargs):
-        state["refresh_id"] = "refreshed"
-        return {
-            "rows": [{"refresh_id": "refreshed", "date": "2026-09-07"}],
-            "refresh_id": "refreshed", "publication_id": "pub", "limit": 100,
-            "offset": 0, "returned_count": 1, "truncated": False, "next_offset": None,
-        }
-
-    def read_meta(*, refresh_id, **_kwargs):
-        return {"refresh_id": refresh_id or state["refresh_id"]}
-
-    monkeypatch.setattr("lynchpin.mcp.tools.views.project_day_correlations_page", read_rows)
-    monkeypatch.setattr("lynchpin.mcp.tools.public._project_day_timeline_meta", read_meta)
-    from lynchpin.mcp.tools.public import lynchpin_evidence
-
-    result = lynchpin_evidence(action="timeline", start="2026-09-07", end="2026-09-07")
-    assert result["ok"] is True
-    assert result["meta"]["refresh_id"] == "refreshed"
-    assert result["data"][0]["refresh_id"] == result["meta"]["refresh_id"]
-
-
 def test_evidence_routes_forward_page_and_publication_pin(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, object]] = []
 
@@ -774,6 +744,7 @@ def test_evidence_routes_forward_page_and_publication_pin(monkeypatch: pytest.Mo
             "rows": [{"refresh_id": "rid", "date": "2026-05-01"}],
             "refresh_id": "rid", "publication_id": "pub", "limit": 1,
             "offset": 1, "returned_count": 1, "truncated": True, "next_offset": 2,
+            "coverage": {},
         }
 
     def claim_page(**kwargs):
@@ -786,7 +757,6 @@ def test_evidence_routes_forward_page_and_publication_pin(monkeypatch: pytest.Mo
 
     monkeypatch.setattr("lynchpin.mcp.tools.views.project_day_correlations_page", timeline_page)
     monkeypatch.setattr("lynchpin.mcp.tools.substrate.analysis_evidence", claim_page)
-    monkeypatch.setattr("lynchpin.mcp.tools.public._project_day_timeline_meta", lambda **_kwargs: {})
     from lynchpin.mcp.tools.public import lynchpin_evidence
 
     timeline = lynchpin_evidence(

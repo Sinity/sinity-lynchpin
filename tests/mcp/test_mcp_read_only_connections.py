@@ -26,7 +26,7 @@ def test_nominal_mcp_read_routes_open_read_only_connections(
 
     monkeypatch.setattr("lynchpin.substrate.connection.connect", recording_connect)
 
-    from lynchpin.mcp.tools.public import _project_day_timeline_meta
+    from lynchpin.mcp.tools.public import lynchpin_evidence
     from lynchpin.mcp.tools.views import (
         closure_chain_walks,
         project_day_correlations,
@@ -34,6 +34,6 @@ def test_nominal_mcp_read_routes_open_read_only_connections(
 
     assert project_day_correlations(refresh_id="missing") == []
     assert closure_chain_walks(refresh_id="missing") == []
-    _project_day_timeline_meta(refresh_id="missing", start=None, end=None, project=None)
+    assert lynchpin_evidence(action="timeline", refresh_id="missing")["ok"] is True
 
     assert calls and all(calls)

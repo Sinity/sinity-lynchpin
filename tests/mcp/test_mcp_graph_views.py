@@ -291,3 +291,82 @@ def test_walk_evidence_view_honors_inclusive_node_budget(monkeypatch: pytest.Mon
     assert [node["id"] for node in result["nodes"]] == ["a"]
     assert result["max_nodes"] == 1
     assert result["truncated"] is True
+
+
+def test_evidence_timeline_keeps_rows_and_coverage_when_publication_advances(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup_substrate(tmp_path, monkeypatch).unlink()
+    from contextlib import contextmanager
+
+    from lynchpin.mcp.tools.public import lynchpin_evidence
+    from lynchpin.substrate import connection
+
+    def publish(days: tuple[int, ...], *, bootstrap: bool = False) -> None:
+        with connection.candidate_generation(
+            bootstrap=bootstrap, rebuild_indexes=not bootstrap,
+            changed_products=("timeline-fixture",),
+        ) as generation:
+            with duckdb.connect(str(generation.candidate)) as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO substrate_promotion_run "
+                    "(refresh_id, status, reason, window_start, window_end, mode, counts, started_at, finished_at) "
+                    "VALUES ('rid', 'ok', NULL, NULL, NULL, 'test', '{}', now(), now())"
+                )
+                conn.execute(
+                    "INSERT INTO substrate_source_status "
+                    "(refresh_id, source, kind, status, reason, row_count, window_start, window_end, recorded_at) "
+                    "VALUES ('rid', 'fixture', 'stage', 'ok', NULL, 1, NULL, NULL, now()) "
+                    "ON CONFLICT DO NOTHING"
+                )
+                conn.execute("DELETE FROM evidence_node")
+                for day in days:
+                    conn.execute(
+                        "INSERT INTO evidence_node (refresh_id, id, kind, source, date, project, summary, caveats) "
+                        "VALUES ('rid', ?, 'commit', 'git', ?, 'sample', 'fixture', '[]')",
+                        [f"node:{day}", date(2026, 5, day)],
+                    )
+
+    publish((1, 2, 3), bootstrap=True)
+    real_serving_generation = connection.serving_generation
+    with real_serving_generation() as serving:
+        first_publication = serving.publication_id
+    opens = 0
+
+    @contextmanager
+    def publish_after_first_pin(path=None):
+        nonlocal opens
+        opens += 1
+        with real_serving_generation(path) as serving:
+            yield serving
+        if opens == 1:
+            publish((10, 11, 12))
+
+    monkeypatch.setattr(connection, "serving_generation", publish_after_first_pin)
+    first = lynchpin_evidence(
+        action="timeline", refresh_id="rid", start="2026-05-01", end="2026-05-02",
+        project="sample", limit=1,
+    )
+    assert first["ok"] is True, first
+    assert opens == 1
+    assert [row["date"] for row in first["data"]] == ["2026-05-01"]
+    assert first["meta"]["publication_id"] == first_publication
+    assert first["meta"]["coverage_start"] == "2026-05-01"
+    assert first["meta"]["coverage_end"] == "2026-05-03"
+    assert first["meta"]["coverage_row_count"] == 3
+    assert first["meta"]["matched_row_count"] == 2
+    assert first["meta"]["next_offset"] == 1
+
+    stale = lynchpin_evidence(
+        action="timeline", refresh_id="rid", start="2026-05-01", end="2026-05-02",
+        project="sample", limit=1, offset=first["meta"]["next_offset"],
+        expected_publication_id=first_publication,
+    )
+    assert stale["ok"] is False
+    assert stale["error_code"] == "tool_error"
+    assert "QueryPublicationMismatch" in stale["message"]
+    fresh = lynchpin_evidence(action="timeline", refresh_id="rid", project="sample", limit=1)
+    assert fresh["ok"] is True, fresh
+    assert fresh["meta"]["publication_id"] != first_publication
+    assert [row["date"] for row in fresh["data"]] == ["2026-05-10"]
+    assert fresh["meta"]["coverage_row_count"] == 3

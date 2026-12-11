@@ -146,112 +146,6 @@ def _date_window(start: str | None, end: str | None) -> tuple[date, date] | None
     return (start_d, end_d + timedelta(days=1))
 
 
-def _project_day_timeline_meta(
-    *,
-    refresh_id: str | None,
-    start: str | None,
-    end: str | None,
-    project: str | None,
-    expected_publication_id: str | None = None,
-) -> dict[str, Any]:
-    from lynchpin.mcp.tools._utils import best_materialized_refresh_id
-    from lynchpin.mcp.tools.substrate import QueryPublicationMismatch
-    from lynchpin.substrate.connection import serving_generation, substrate_path
-    from lynchpin.substrate.graph import _logical_graph_relation
-
-    requested_end = _parse_date(end)
-    requested_start = _parse_date(start)
-    coverage_params: list[Any] = []
-    coverage_clauses: list[str] = []
-    selected_refresh_id = refresh_id
-    with serving_generation(substrate_path()) as serving:
-        if expected_publication_id is not None and serving.publication_id != expected_publication_id:
-            raise QueryPublicationMismatch(
-                expected_publication_id=expected_publication_id,
-                actual_publication_id=serving.publication_id,
-            )
-        conn = serving.connection
-        if selected_refresh_id is None:
-            selected_refresh_id = best_materialized_refresh_id(
-                conn,
-                "project_day_correlation",
-                caller="lynchpin_evidence.timeline",
-                start=requested_start,
-                end=requested_end,
-                projects=(project,) if project else None,
-            )
-        if selected_refresh_id is None:
-            warning = (
-                "no promoted evidence-graph generation covers the requested timeline window"
-                if requested_start is not None or requested_end is not None
-                else "no promoted evidence-graph generation is available"
-            )
-            return {
-                "source_mode": "substrate",
-                "refresh_id": None,
-                "coverage_start": None,
-                "coverage_end": None,
-                "coverage_row_count": 0,
-                "matched_row_count": 0,
-                "freshness_warning": warning,
-            }
-        relation = "project_day_correlation"
-        relation_params: list[Any] = []
-        if selected_refresh_id is not None:
-            relation, relation_params = _logical_graph_relation(
-                conn,
-                refresh_id=selected_refresh_id,
-                table="project_day_correlation",
-                columns=("project", "date", "refresh_id"),
-                key_columns=("project", "date"),
-            )
-        if project is not None:
-            coverage_clauses.append("project = ?")
-            coverage_params.append(project)
-        coverage_where = (
-            " WHERE " + " AND ".join(coverage_clauses)
-            if coverage_clauses
-            else ""
-        )
-        first_date, last_date, coverage_count = conn.execute(
-            f"SELECT MIN(date), MAX(date), COUNT(*) FROM {relation}{coverage_where}",
-            [*relation_params, *coverage_params],
-        ).fetchone()
-
-        match_params = [*relation_params, *coverage_params]
-        match_clauses = list(coverage_clauses)
-        if requested_start is not None:
-            match_clauses.append("date >= ?")
-            match_params.append(requested_start)
-        if requested_end is not None:
-            match_clauses.append("date <= ?")
-            match_params.append(requested_end)
-        match_where = " WHERE " + " AND ".join(match_clauses) if match_clauses else ""
-        (matched_count,) = conn.execute(
-            f"SELECT COUNT(*) FROM {relation}{match_where}",
-            match_params,
-        ).fetchone()
-
-    warning = None
-    if requested_end is not None and last_date is not None and requested_end > last_date:
-        warning = (
-            "requested end exceeds materialized project-day correlation coverage; "
-            "use lynchpin_project(action='commits') for live git"
-        )
-    elif matched_count == 0 and requested_end is not None:
-        warning = "no materialized project-day correlation rows matched the requested window"
-
-    return {
-        "source_mode": "substrate",
-        "refresh_id": selected_refresh_id,
-        "coverage_start": first_date.isoformat() if first_date else None,
-        "coverage_end": last_date.isoformat() if last_date else None,
-        "coverage_row_count": int(coverage_count or 0),
-        "matched_row_count": int(matched_count or 0),
-        "freshness_warning": warning,
-    }
-
-
 def _compact_materialization_rows(rows: list[dict[str, Any]], *, names: tuple[str, ...]) -> list[dict[str, Any]]:
     wanted = set(names)
     compact: list[dict[str, Any]] = []
@@ -717,13 +611,7 @@ def lynchpin_evidence(
         if result.get("ok"):
             page = result["data"]
             result["data"] = page["rows"]
-            try:
-                result["meta"].update(_project_day_timeline_meta(
-                    refresh_id=page["refresh_id"], start=start, end=end, project=project,
-                    expected_publication_id=page["publication_id"],
-                ))
-            except Exception as exc:  # noqa: BLE001 - MCP boundary returns structured errors.
-                return _error("query_error", f"{type(exc).__name__}: {exc}")
+            result["meta"].update(page["coverage"])
             result["meta"].update({key: page[key] for key in (
                 "refresh_id", "publication_id", "limit", "offset", "returned_count",
                 "truncated", "next_offset",

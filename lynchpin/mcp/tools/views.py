@@ -7,7 +7,8 @@ cause ``issubclass('str', Context)`` → TypeError.
 """
 
 from dataclasses import asdict
-from typing import Any
+from datetime import date
+from typing import TYPE_CHECKING, Any
 
 from lynchpin.substrate.integrity import integrity_caveats, measure_graph_integrity, unavailable_graph_integrity
 from lynchpin.mcp.tools._utils import (
@@ -18,6 +19,10 @@ from lynchpin.mcp.tools._utils import (
     json_safe as _json_safe,
     pinned_materialization_for_read,
 )
+
+
+if TYPE_CHECKING:
+    from duckdb import DuckDBPyConnection
 
 
 def _graph_integrity(graph: Any = None, refresh_id: str | None = None) -> dict[str, Any]:
@@ -120,8 +125,6 @@ def project_day_correlations_page(
     expected_publication_id: str | None = None,
 ) -> dict[str, Any]:
     """Read a bounded project-day page from one serving publication."""
-    from datetime import date as _date
-
     from lynchpin.mcp.tools.substrate import QueryPublicationMismatch
     from lynchpin.substrate.connection import serving_generation, substrate_path
     from lynchpin.substrate.derived import load_project_day_correlations
@@ -130,8 +133,8 @@ def project_day_correlations_page(
         raise ValueError("limit must be between 1 and 10000")
     if offset < 0:
         raise ValueError("offset must be non-negative")
-    start_d = _date.fromisoformat(start) if start else None
-    end_d = _date.fromisoformat(end) if end else None
+    start_d = date.fromisoformat(start) if start else None
+    end_d = date.fromisoformat(end) if end else None
     projs = tuple(projects) if projects else None
     if refresh_id is None:
         ensure_substrate_materialized_for_read(
@@ -153,24 +156,20 @@ def project_day_correlations_page(
             end=end_d,
             projects=projs,
         )
-        if selected_refresh_id is None:
-            return {
-                "rows": [], "refresh_id": None, "publication_id": serving.publication_id,
-                "limit": limit, "offset": offset, "returned_count": 0,
-                "truncated": False, "next_offset": None,
-            }
-        rows = load_project_day_correlations(
+        rows = [] if selected_refresh_id is None else load_project_day_correlations(
             conn, refresh_id=selected_refresh_id, start=start_d, end=end_d,
             projects=projs, limit=limit + 1, offset=offset,
         )
         selected = rows[:limit]
         integrity = measure_graph_integrity(conn, selected_refresh_id) if selected else None
+        coverage = _project_day_timeline_coverage(conn, selected_refresh_id, start_d, end_d, projs)
     truncated = len(rows) > limit
     return {
         "rows": [
             {**dataclass_to_json_dict(row), "graph_integrity": integrity}
             for row in selected
         ],
+        "coverage": coverage,
         "refresh_id": selected_refresh_id,
         "publication_id": serving.publication_id,
         "limit": limit,
@@ -180,6 +179,68 @@ def project_day_correlations_page(
         "next_offset": offset + len(selected) if truncated else None,
     }
 
+
+
+def _project_day_timeline_coverage(
+    conn: "DuckDBPyConnection",
+    refresh_id: str | None,
+    start: date | None,
+    end: date | None,
+    projects: tuple[str, ...] | None,
+) -> dict[str, Any]:
+    from lynchpin.substrate._filters import add_date_filter, add_in_filter, build_where
+    from lynchpin.substrate.graph import _logical_graph_relation
+
+    first_date = last_date = None
+    coverage_count = matched_count = 0
+    warning = None
+    if refresh_id is None:
+        warning = (
+            "no promoted evidence-graph generation covers the requested timeline window"
+            if start is not None or end is not None
+            else "no promoted evidence-graph generation is available"
+        )
+    else:
+        relation, scope_params = _logical_graph_relation(
+            conn,
+            refresh_id=refresh_id,
+            table="project_day_correlation",
+            columns=("project", "date", "refresh_id"),
+            key_columns=("project", "date"),
+        )
+        project_clauses: list[str] = []
+        add_in_filter("project", projects, project_clauses, scope_params)
+        date_clauses: list[str] = []
+        date_params: list[Any] = []
+        add_date_filter("date", start, end, date_clauses, date_params)
+        match_filter = f" FILTER ({build_where(date_clauses, date_params)})" if date_clauses else ""
+        counts = conn.execute(
+            f"""
+            SELECT MIN(date), MAX(date), COUNT(*), COUNT(*){match_filter}
+              FROM {relation}
+              {build_where(project_clauses, scope_params)}
+            """,
+            [*date_params, *scope_params],
+        ).fetchone()
+        assert counts is not None  # An ungrouped aggregate always returns one row.
+        first_date, last_date, coverage_count, matched_count = counts
+
+        if end is not None and last_date is not None and end > last_date:
+            warning = (
+                "requested end exceeds materialized project-day correlation coverage; "
+                "use lynchpin_project(action='commits') for live git"
+            )
+        elif matched_count == 0 and end is not None:
+            warning = "no materialized project-day correlation rows matched the requested window"
+
+    return {
+        "source_mode": "substrate",
+        "coverage_start": first_date.isoformat() if first_date else None,
+        "coverage_end": last_date.isoformat() if last_date else None,
+        "coverage_row_count": coverage_count,
+        "matched_row_count": matched_count,
+        "freshness_warning": warning,
+    }
 
 def closure_chain_walks(
     refresh_id: str | None = None,
