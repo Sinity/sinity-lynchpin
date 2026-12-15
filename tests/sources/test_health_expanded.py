@@ -33,9 +33,6 @@ from lynchpin.sources.health import (
     HRVMeasurement,
 )
 
-# These read the operator's processed health series.
-pytestmark = pytest.mark.slow
-
 
 @pytest.mark.slow  # reads the operator's live dataset
 def test_heart_rate_returns_list():
