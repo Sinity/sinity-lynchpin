@@ -20,6 +20,7 @@ __all__ = [
     "is_operator_sender",
     "iter_fbmessenger_threads",
     "iter_fbmessenger_messages",
+    "iter_fbmessenger_sqlite",
     "daily_messenger_activity",
 ]
 
@@ -32,7 +33,9 @@ def _load_operator_fb_names() -> frozenset[str]:
     try:
         if path.exists():
             raw = json.loads(path.read_text(encoding="utf-8"))
-            names = raw.get("messenger_display_names")
+            # Display names identify GDPR senders; numeric user ids identify
+            # authors in the fbmessengerexport SQLite.
+            names = [*(raw.get("messenger_display_names") or ()), *(raw.get("messenger_user_ids") or ())]
             if names:
                 return frozenset(str(n) for n in names)
     except (OSError, json.JSONDecodeError):
@@ -263,6 +266,58 @@ def _load_messages(paths: Optional[list[Path]] = None) -> list[MessengerMessage]
                 )
             )
     return messages
+
+
+def iter_fbmessenger_sqlite(db: Path) -> tuple[list[MessengerThread], list[MessengerMessage]]:
+    """Read threads and messages from an fbmessengerexport SQLite database.
+
+    Messages carry their native ``uid``; authors are provider user ids. The
+    database is opened read-only and immutable.
+    """
+    import sqlite3
+
+    source = _clean_path(db)
+    conn = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)
+    try:
+        names = {
+            str(uid): _clean_text(name or "")
+            for uid, name in conn.execute("SELECT uid, name FROM threads")
+        }
+        threads = [
+            MessengerThread(
+                thread_name=name or uid, participants=[], source=source, thread_id=f"sqlite:{uid}",
+            )
+            for uid, name in sorted(names.items())
+        ]
+        messages: list[MessengerMessage] = []
+        for uid, thread_id, stamp, author, text, data in conn.execute(
+            "SELECT uid, thread_id, timestamp, author, text, data FROM messages ORDER BY timestamp, uid"
+        ):
+            payload = json.loads(data) if data else {}
+            thread = str(thread_id or "")
+            messages.append(
+                MessengerMessage(
+                    thread_name=names.get(thread) or thread,
+                    participants=[],
+                    sender=_clean_text(author or ""),
+                    timestamp=(
+                        datetime.fromtimestamp(stamp / 1000.0, tz=timezone.utc)
+                        if isinstance(stamp, (int, float)) else None
+                    ),
+                    text=_clean_text(text),
+                    kind="",
+                    is_unsent=bool(payload.get("unsent")),
+                    media_count=0,
+                    reaction_count=0,
+                    source=source,
+                    message_id=_clean_text(uid),
+                    source_locator=f"{db.name}:message:{uid}",
+                    thread_id=f"sqlite:{thread}",
+                )
+            )
+        return threads, messages
+    finally:
+        conn.close()
 
 
 def _read_canonical_threads(path: Path) -> list[MessengerThread]:

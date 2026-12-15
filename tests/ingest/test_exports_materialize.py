@@ -374,7 +374,7 @@ def test_messenger_materialization_preserves_native_occurrences_and_reads_them(
             sources.append(source)
     accounts = tmp_path / "accounts"
     monkeypatch.setattr(exports_materialize, "get_config", lambda: SimpleNamespace(
-        accounts_root=accounts, fbmessenger_gdpr_root=raw
+        accounts_root=accounts, fbmessenger_gdpr_root=raw, fbmessenger_db=tmp_path / "absent.sqlite"
     ))
 
     exports_materialize.materialize_messenger()
@@ -502,3 +502,76 @@ def test_spotify_basic_plays_repeating_extended_history_are_dropped() -> None:
 
     assert _drop_basic_plays_repeating_extended(rows) == (1, 2)
     assert sorted(rows) == [1, 3, 4]
+
+
+def test_messenger_materialization_merges_sqlite_history_once(tmp_path: Path, monkeypatch) -> None:
+    """Anti-vacuity: the SQLite-only message must appear and the shared one must not double."""
+    import sqlite3
+
+    from lynchpin.ingest import exports_materialize
+    from lynchpin.sources.exports_messenger import iter_fbmessenger_messages
+
+    raw = tmp_path / "gdpr"
+    directory = raw / "thread" / "messages"
+    directory.mkdir(parents=True)
+    shared_ms, old_ms = 1730000000123, 1500000000000
+    (directory / "message_1.json").write_text(json.dumps({
+        "threadName": "Synthetic", "participants": [{"name": "Alice"}],
+        "messages": [{"senderName": "Alice", "timestamp": shared_ms, "text": "seen by both"}],
+    }), encoding="utf-8")
+    db = tmp_path / "fbmessengerexport.sqlite"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE threads (uid TEXT PRIMARY KEY, message_count INTEGER, last_message_timestamp INTEGER, data JSON, name TEXT)")
+    conn.execute("CREATE TABLE messages (uid TEXT PRIMARY KEY, thread_id TEXT, timestamp INTEGER, data JSON, author TEXT, text TEXT)")
+    conn.execute("INSERT INTO threads VALUES ('t1', 2, ?, '{}', 'Synthetic')", [shared_ms])
+    conn.executemany("INSERT INTO messages VALUES (?, 't1', ?, ?, '100', ?)", [
+        ("m.old", old_ms, json.dumps({"unsent": False}), "only in sqlite"),
+        ("m.shared", shared_ms, json.dumps({"unsent": False}), "seen by both"),
+    ])
+    conn.commit()
+    conn.close()
+    accounts = tmp_path / "accounts"
+    monkeypatch.setattr(exports_materialize, "get_config", lambda: SimpleNamespace(
+        accounts_root=accounts, fbmessenger_gdpr_root=raw, fbmessenger_db=db,
+    ))
+
+    manifest = exports_materialize.materialize_messenger()
+    messages_path = accounts / "facebook-messenger/processed/canonical/messages.ndjson"
+    messages = list(iter_fbmessenger_messages(paths=[messages_path], ensure=False))
+
+    assert sorted(m.text for m in messages) == ["only in sqlite", "seen by both"]
+    old = next(m for m in messages if m.text == "only in sqlite")
+    assert old.message_id == "m.old" and old.thread_id == "sqlite:t1" and old.sender == "100"
+    assert manifest["inputs"]["sqlite"]["message_count"] == 2
+    assert manifest["inputs"]["sqlite"]["matched_gdpr"] == 1
+    assert manifest["inputs"]["gdpr"]["message_count"] == 1
+    assert manifest["first_date"] == "2017-07-14"
+    assert str(db) in manifest["input_files"]
+
+
+def test_raindrop_trash_state_and_collection_folder(tmp_path, monkeypatch):
+    """Anti-vacuity: trash is retained with state but omitted by ordinary reads."""
+    from lynchpin.ingest import exports_materialize as mod
+    from lynchpin.sources import exports_raindrop as source
+    raw = tmp_path / "raw"
+    snapshot = raw / "2026-10-11-api-export"
+    snapshot.mkdir(parents=True)
+    cfg = SimpleNamespace(accounts_root=tmp_path / "accounts", raindrop_dir=raw, raindrop_csv=None)
+    monkeypatch.setattr(mod, "get_config", lambda: cfg)
+    monkeypatch.setattr(source, "get_config", lambda: cfg)
+    (snapshot / "collections-root.json").write_text(json.dumps({"items": [{"_id": 10, "title": "Reading"}]}))
+    (snapshot / "collections-children.json").write_text(json.dumps({"items": [{"_id": 11, "title": "Papers", "parent": {"$id": 10}}]}))
+    (snapshot / "tags.json").write_text("{}")
+    live = {"_id": 1, "link": "https://example.org/live", "created": "2026-01-01T00:00:00Z", "collection": {"$id": 11}}
+    trash = {"_id": 2, "link": "https://example.org/gone", "created": "2026-01-02T00:00:00Z", "collection": {"$id": -99}}
+    for name, rows in (("raindrops-all.jsonl", [live]), ("raindrops-trash.jsonl", [trash]), ("highlights.jsonl", [])):
+        (snapshot / name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (snapshot / "EXPORT-MANIFEST.json").write_text(json.dumps({"active": 1, "trash": 1, "highlights": 0, "exported_at": "2026-10-11T00:00:00Z"}))
+
+    mod.materialize_raindrop()
+
+    ordinary = list(source.iter_raindrop_bookmarks(ensure=False))
+    everything = {row.id: row for row in source.iter_raindrop_bookmarks(ensure=False, include_trash=True)}
+    assert [row.id for row in ordinary] == [1]
+    assert everything[1].state == "active" and everything[1].folder == "Reading/Papers"
+    assert everything[2].state == "trash" and everything[2].folder == "Trash"

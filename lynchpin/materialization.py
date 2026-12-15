@@ -2844,16 +2844,29 @@ def _messenger_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
     threads = root / "threads.ndjson"
     meta = _load_json(manifest)
     raw_paths = tuple(path for path in (cfg.fbmessenger_gdpr_root, cfg.fbmessenger_db) if path.exists())
-    raw_files = tuple(_messenger_thread_files(cfg.fbmessenger_gdpr_root))
+    db = Path(cfg.fbmessenger_db)
+    raw_files = tuple(_messenger_thread_files(cfg.fbmessenger_gdpr_root)) + ((db,) if db.is_file() else ())
     product_ready = messages.exists() and threads.exists() and _manifest_valid(manifest)
+    inputs_meta = meta.get("inputs") if isinstance(meta.get("inputs"), dict) else {}
+    missing_inputs = sorted(
+        name for name, present in (("gdpr", cfg.fbmessenger_gdpr_root.exists()), ("sqlite", db.is_file()))
+        if not present
+    )
+    input_summary = "; ".join(
+        f"{name}: {info.get('message_count')} messages {info.get('first_date')}..{info.get('last_date')}"
+        for name, info in sorted(inputs_meta.items()) if isinstance(info, dict)
+    )
     inputs_current = _manifest_inputs_current(meta, raw_files)
     schema_current = meta.get("schema_version") == MESSENGER_CANONICAL_SCHEMA_VERSION
     if product_ready and not schema_current:
         status: Status = "partial"
         reason = "canonical Messenger product schema is older than the current reader contract"
+    elif product_ready and inputs_current and missing_inputs:
+        status = "partial"
+        reason = f"canonical Messenger product lacks input(s): {', '.join(missing_inputs)}; {input_summary}"
     elif product_ready and inputs_current:
-        status: Status = "ready"
-        reason = "canonical Messenger message/thread NDJSON products are present"
+        status = "ready"
+        reason = f"canonical Messenger products are present; {input_summary}"
     elif product_ready:
         status = "partial"
         reason = "canonical Messenger products were built from older local export inputs"

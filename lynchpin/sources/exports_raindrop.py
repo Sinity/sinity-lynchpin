@@ -114,8 +114,12 @@ def iter_raindrop_bookmarks(
     start: date | None = None,
     end: date | None = None,
     ensure: bool = True,
+    include_trash: bool = False,
 ) -> Iterator[RaindropBookmark]:
-    """Iterate Raindrop bookmarks, optionally bounded by half-open logical dates."""
+    """Iterate Raindrop bookmarks, optionally bounded by half-open logical dates.
+
+    Trashed bookmarks (``state == "trash"``) are omitted unless requested.
+    """
     canonical = raindrop_bookmarks_path()
     if csv_path is None:
         if ensure:
@@ -135,6 +139,8 @@ def iter_raindrop_bookmarks(
         with target.open("r", encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)
             for row in reader:
+                if not include_trash and row.get("state") == "trash":
+                    continue
                 tags = json.loads(row["tags_json"]) if row.get("tags_json") else _parse_tags(row.get("tags"))
                 created = parse_datetime(row.get("created"))
                 if created is not None and (start is not None or end is not None):

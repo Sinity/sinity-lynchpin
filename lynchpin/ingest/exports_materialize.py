@@ -13,7 +13,12 @@ from typing import Any, Iterable
 
 from ..core.config import get_config
 from ..core.io import latest_mtime_iso
-from ..sources.exports_messenger import iter_fbmessenger_messages, iter_fbmessenger_threads
+from ..sources.exports_messenger import (
+    MessengerMessage,
+    iter_fbmessenger_messages,
+    iter_fbmessenger_sqlite,
+    iter_fbmessenger_threads,
+)
 from ..sources.exports_raindrop import iter_raindrop_bookmarks, list_raindrop_exports, raindrop_snapshot
 from ..sources.spotify import iter_streams
 from ._manifest import atomic_write_ndjson, atomic_write_text, write_manifest
@@ -21,8 +26,8 @@ from ._manifest import atomic_write_ndjson, atomic_write_text, write_manifest
 
 SPOTIFY_STREAMS_SCHEMA_VERSION = 2
 REDDIT_CANONICAL_SCHEMA_VERSION = 2
-RAINDROP_BOOKMARKS_SCHEMA_VERSION = 3
-MESSENGER_CANONICAL_SCHEMA_VERSION = 2
+RAINDROP_BOOKMARKS_SCHEMA_VERSION = 4
+MESSENGER_CANONICAL_SCHEMA_VERSION = 3
 
 
 def spotify_streams_path() -> Path:
@@ -181,6 +186,15 @@ def materialize_reddit() -> dict[str, Any]:
     return {"path": str(out_dir), "files": reports}
 
 
+def _raindrop_folder(metadata: dict[str, Any], collections: dict[int, str]) -> str:
+    collection = metadata.get("collection")
+    collection_id = collection.get("$id") if isinstance(collection, dict) else metadata.get("collectionId")
+    try:
+        return collections.get(int(collection_id), "") if collection_id is not None else ""
+    except (TypeError, ValueError):
+        return ""
+
+
 def materialize_raindrop() -> dict[str, Any]:
     """Coalesce CSV observations and one complete native API bundle."""
     out = raindrop_bookmarks_path()
@@ -210,7 +224,9 @@ def materialize_raindrop() -> dict[str, Any]:
                 "observed_at": export.mtime.isoformat(),
             }
     if snapshot is not None:
+        from .raindrop_archive import retained_collection_paths
         from ..sources.raindrop_live import iter_retained_bookmarks
+        collections = retained_collection_paths(snapshot=snapshot)
         marker = json.loads((snapshot / "EXPORT-MANIFEST.json").read_text())
         observed = datetime.fromisoformat(str(marker.get("exported_at") or f"{snapshot.name[:10]}T00:00:00Z").replace("Z", "+00:00"))
         if observed.tzinfo is None:
@@ -224,7 +240,7 @@ def materialize_raindrop() -> dict[str, Any]:
                 "title": str(metadata.get("title") or ""),
                 "note": str(metadata.get("note") or ""),
                 "excerpt": str(metadata.get("excerpt") or ""),
-                "folder": str(metadata.get("folder") or ""),
+                "folder": _raindrop_folder(metadata, collections),
                 "tags": ",".join(metadata.get("tags") or []),
                 "tags_json": json.dumps(metadata.get("tags") or []),
                 "created": bookmark.created.isoformat() if bookmark.created else "",
@@ -276,8 +292,39 @@ def materialize_messenger() -> dict[str, Any]:
             "source": thread.source,
         }
 
+    gdpr_messages = list(iter_fbmessenger_messages(paths=inputs))
+    sqlite_messages: list[MessengerMessage] = []
+    db = Path(cfg.fbmessenger_db)
+    if db.is_file():
+        sqlite_threads, sqlite_messages = iter_fbmessenger_sqlite(db)
+        for thread in sqlite_threads:
+            thread_rows[thread.thread_id] = {
+                "thread_name": thread.thread_name,
+                "thread_id": thread.thread_id,
+                "participants": thread.participants,
+                "source": thread.source,
+            }
+    # The inputs share no thread or sender identity (GDPR uses export paths
+    # and display names; the SQLite uses provider ids). A message both
+    # captured has the same millisecond time and text; each GDPR occurrence
+    # absorbs at most one SQLite copy.
+    gdpr_occurrences: dict[tuple[int, str], int] = {}
+    for message in gdpr_messages:
+        if message.timestamp is not None:
+            key = (_epoch_ms(message.timestamp), message.text or "")
+            gdpr_occurrences[key] = gdpr_occurrences.get(key, 0) + 1
+    sqlite_unique: list[MessengerMessage] = []
+    matched = 0
+    for message in sqlite_messages:
+        key = (_epoch_ms(message.timestamp), message.text or "") if message.timestamp else None
+        if key is not None and gdpr_occurrences.get(key, 0) > 0:
+            gdpr_occurrences[key] -= 1
+            matched += 1
+            continue
+        sqlite_unique.append(message)
+
     message_rows: dict[tuple[str, str], dict[str, Any]] = {}
-    for message in iter_fbmessenger_messages(paths=inputs):
+    for message in [*gdpr_messages, *sqlite_unique]:
         stamp = message.timestamp.isoformat() if message.timestamp else ""
         thread_identity = getattr(message, "thread_id", "") or message.source
         locator = getattr(message, "source_locator", "")
@@ -311,11 +358,34 @@ def materialize_messenger() -> dict[str, Any]:
         "facebook_messenger.messages",
         messages,
         product_path=messages_path,
-        source_files=inputs,
+        source_files=[*inputs, *([db] if db.is_file() else [])],
         schema_version=MESSENGER_CANONICAL_SCHEMA_VERSION,
-        extra={"thread_count": len(threads)},
+        extra={
+            "thread_count": len(threads),
+            "inputs": {
+                "gdpr": _messenger_input_summary(gdpr_messages, present=bool(inputs)),
+                "sqlite": {
+                    **_messenger_input_summary(sqlite_messages, present=db.is_file()),
+                    "matched_gdpr": matched,
+                },
+            },
+        },
     )
     return manifest
+
+
+def _epoch_ms(value: datetime) -> int:
+    return round(value.timestamp() * 1000)
+
+
+def _messenger_input_summary(messages: list[MessengerMessage], *, present: bool) -> dict[str, Any]:
+    dates = [m.timestamp.date().isoformat() for m in messages if m.timestamp is not None]
+    return {
+        "present": present,
+        "message_count": len(messages),
+        "first_date": min(dates) if dates else None,
+        "last_date": max(dates) if dates else None,
+    }
 
 
 def _spotify_roots(root: Path) -> list[Path]:

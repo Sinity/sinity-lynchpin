@@ -245,6 +245,36 @@ def iter_retained_metadata(raw_root: Path | None = None, *, snapshot: Path | Non
                     yield {**item, "_lynchpin_state": state, "_lynchpin_snapshot": str(latest)}
 
 
+# Raindrop's system collections have fixed negative ids.
+_SYSTEM_COLLECTIONS = {-1: "Unsorted", -99: "Trash"}
+
+
+def retained_collection_paths(raw_root: Path | None = None, *, snapshot: Path | None = None) -> dict[int, str]:
+    """Map collection ids in one complete snapshot to slash-joined title paths."""
+    latest = snapshot if snapshot is not None else select_retained_snapshot(raw_root)
+    nodes: dict[int, tuple[str, int | None]] = {}
+    for filename in ("collections-root.json", "collections-children.json"):
+        path = latest / filename
+        if not path.exists():
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        for item in payload.get("items") or ():
+            parent = item.get("parent") or {}
+            parent_id = parent.get("$id") if isinstance(parent, dict) else None
+            nodes[int(item["_id"])] = (str(item.get("title") or ""), int(parent_id) if parent_id is not None else None)
+    paths: dict[int, str] = dict(_SYSTEM_COLLECTIONS)
+    for collection_id in nodes:
+        parts: list[str] = []
+        seen: set[int] = set()
+        current: int | None = collection_id
+        while current is not None and current in nodes and current not in seen:
+            seen.add(current)
+            title, current = nodes[current]
+            parts.append(title)
+        paths[collection_id] = "/".join(reversed(parts))
+    return paths
+
+
 def iter_retained_highlights(raw_root: Path | None = None, *, snapshot: Path | None = None) -> Iterator[dict[str, Any]]:
     latest = snapshot if snapshot is not None else select_retained_snapshot(raw_root)
     with (latest / "highlights.jsonl").open(encoding="utf-8") as handle:
