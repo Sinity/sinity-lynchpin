@@ -81,6 +81,10 @@ filterwarnings = [
 [tool.ruff]
 cache-dir = ".lynchpin/cache/ruff"
 
+[tool.ruff.lint]
+# The rule set Lynchpin has always enforced; newer Ruff widened its default.
+select = ["E4", "E7", "E9", "F"]
+
 [tool.mypy]
 python_version = "3.14"
 strict = true
