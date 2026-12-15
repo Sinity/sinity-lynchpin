@@ -1076,6 +1076,14 @@ def test_incremental_promotion_ends_at_the_earliest_product_chunk(monkeypatch, t
     monkeypatch.setattr(materialize, "plan_materializations", lambda **_kwargs: plan)
     monkeypatch.setattr(materialize, "_bounded_incremental_graph_tail", lambda *_a, **kw: kw["requested_tail_start"])
     monkeypatch.setattr(materialize, "_align_incremental_product_windows", lambda plan, window, **_kw: plan)
+    from contextlib import contextmanager
+    from lynchpin.substrate import connection
+
+    @contextmanager
+    def serving():
+        yield SimpleNamespace(connection=None)
+
+    monkeypatch.setattr(connection, "serving_generation", serving)
 
     assert materialize.main(["--all", "--promote", "--history", "incremental", "--plan-json", "--progress", "quiet"]) == 0
     rendered = json.loads(capsys.readouterr().out)
