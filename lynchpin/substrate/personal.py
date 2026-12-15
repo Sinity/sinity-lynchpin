@@ -399,9 +399,11 @@ def promote_operator_day_rows(
             r.web_nsfw_share,
             r.web_distraction_ratio,
             r.web_top_category,
-            r.audio_energy,
-            r.audio_valence,
-            r.audio_danceability,
+            # Retired audio enrichment; the columns drop with the next
+            # substrate version bump (lynchpin-op8).
+            None,
+            None,
+            None,
             r.aw_outage_hours,
             r.svn_files_changed,
             r.keylog_sessions,

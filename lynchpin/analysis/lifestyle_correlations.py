@@ -776,74 +776,10 @@ def genre_deep_work_correlation(
     }
 
 
-def audio_feature_deep_work_correlation(
-    start: date,
-    end: date,
-    *,
-    min_days: int = 10,
-    dataset_path: Optional[Path] = None,
-) -> dict[str, object]:
-    """Correlate each daily audio-feature mean (energy/valence/tempo…) with deep-work.
-
-    Joins ``audio_features.daily_audio_features`` with ``OperatorDay.aw_deep_work_min``
-    over days where ActivityWatch is present AND at least one stream matched the
-    (frozen, public) audio-features dataset — missing != zero. Pearson r per feature,
-    FDR-corrected across the feature family. Same-day association, not causation. This
-    resurrects the energy/mood analysis Spotify's deprecated Audio Features endpoint
-    would have enabled. Raises SourceUnavailableError if the dataset is absent.
-    """
-
-    from ..sources.audio_features import NUMERIC_FEATURES, daily_audio_features
-
-    feature_days = {d.date: d.means for d in daily_audio_features(start, end, path=dataset_path)}
-    rows = operator_daily_matrix(start, end)
-    deep = {
-        r.date: float(r.aw_deep_work_min)
-        for r in rows
-        if r.aw_deep_work_min is not None and "activitywatch" in r.sources_present
-    }
-    common = sorted(set(deep) & set(feature_days))
-
-    findings: list[dict[str, object]] = []
-    pvals: dict[int, float] = {}
-    if len(common) >= min_days:
-        ys = [deep[d] for d in common]
-        for feature in NUMERIC_FEATURES:
-            xs = [feature_days[d][feature] for d in common]
-            r = _pearson_r(xs, ys)
-            if r is None or not math.isfinite(r):
-                continue
-            n = len(common)
-            p = 0.0 if abs(r) >= 0.99999 else _t_test_p(r * math.sqrt((n - 2) / (1.0 - r * r)), n - 2)
-            pvals[len(findings)] = p
-            findings.append({"feature": feature, "r": round(r, 4), "n": n})
-
-    qmap = _benjamini_hochberg(pvals) if pvals else {}
-    for idx, finding in enumerate(findings):
-        finding["p_value"] = round(pvals[idx], 4)
-        finding["q_value"] = round(qmap[idx], 4)
-        finding["significant"] = qmap[idx] < 0.05
-    findings.sort(key=lambda f: abs(float(f["r"])), reverse=True)  # type: ignore[arg-type]
-
-    return {
-        "covered_days": len(common),
-        "findings": findings,
-        "caveats": [
-            "Same-day association, NOT causation.",
-            "Days require ActivityWatch presence AND >=1 dataset-matched stream "
-            "(missing != zero); unmatched tracks contribute nothing.",
-            "Audio features from a frozen public dataset (Spotify's live endpoint "
-            "is deprecated); coverage is partial — obscure tracks are absent.",
-            "p-values FDR-corrected across the feature family.",
-        ],
-    }
-
-
 __all__ = [
     "CorrelationFamily",
     "LagCorrelation",
     "LifestyleCorrelationReport",
     "analyze",
     "genre_deep_work_correlation",
-    "audio_feature_deep_work_correlation",
 ]

@@ -154,9 +154,6 @@ class OperatorDay:
     web_distraction_ratio: Optional[float] = None
     web_top_category: Optional[str] = None
     # ── Audio features (Spotify-dump; partial coverage) ──
-    audio_energy: Optional[float] = None
-    audio_valence: Optional[float] = None
-    audio_danceability: Optional[float] = None
 
     # ── Machine telemetry (sinnix-kx4; continuous, 2026-05+) ──
     # OOM/earlyoom kill count and peak memory/io PSI "some_avg10" for the day.
@@ -222,7 +219,6 @@ _COVERAGE_KEY: dict[str, str | None] = {
     "weather": None,
     "mood": None,
     "web_category": None,
-    "audio_features": None,
     "machine": None,
 }
 
@@ -265,7 +261,6 @@ _SOURCE_FIELDS: dict[str, tuple[str, ...]] = {
     "weather": ("weather_temp_mean", "weather_precip_mm", "weather_sunshine_hours", "weather_cloud_pct"),
     "mood": ("mood_sentiment", "mood_dominant_emotion", "mood_message_count"),
     "web_category": ("web_nsfw_share", "web_distraction_ratio", "web_top_category"),
-    "audio_features": ("audio_energy", "audio_valence", "audio_danceability"),
 }
 
 
@@ -311,8 +306,7 @@ def build_operator_daily(
                    can still require substantial local work.
         include_external: if True, additionally fill external/network/model-
                    dependent enrichment — weather (Open-Meteo API), mood
-                   (HF sentiment models), web_category (LLM classifier), and
-                   audio_features (Spotify-dump CSV). OFF by default (also for
+                   (HF sentiment models), and web_category (LLM classifier). OFF by default (also for
                    skip_slow=False local builds) because these hit network /
                    LLM / models and are slow.
 
@@ -395,8 +389,6 @@ def build_operator_daily(
         _try_fill(ctx, "mood", lambda: _fill_mood(ctx))
         # ── Web content categories (LLM-classified, cached) ──
         _try_fill(ctx, "web_category", lambda: _fill_web_category(ctx))
-        # ── Audio features (Spotify-dump; partial coverage) ──
-        _try_fill(ctx, "audio_features", lambda: _fill_audio_features(ctx))
 
     for d, row in rows.items():
         row.sources_present = frozenset(present[d])
@@ -1014,19 +1006,6 @@ def _fill_web_category(ctx: _FillContext) -> None:
             r.web_distraction_ratio = d.distraction_ratio
             if d.minutes_by_category:
                 r.web_top_category = max(d.minutes_by_category, key=d.minutes_by_category.__getitem__)
-
-
-def _fill_audio_features(ctx: _FillContext) -> None:
-    # Spotify-dump audio features (partial coverage); SourceUnavailableError
-    # (dataset absent) caught by _try_fill.
-    from ..sources.audio_features import daily_audio_features
-
-    for d in daily_audio_features(ctx.start, ctx.end_exclusive):
-        if d.date in ctx.rows and ctx.mark(d.date):
-            r = ctx.rows[d.date]
-            r.audio_energy = d.means.get("energy")
-            r.audio_valence = d.means.get("valence")
-            r.audio_danceability = d.means.get("danceability")
 
 
 def operator_day_status(row_count: int, failed_sources: dict[str, str]) -> str:
