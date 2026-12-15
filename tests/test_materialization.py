@@ -1130,7 +1130,7 @@ def test_keylog_analysis_dataset_reports_artifact_coverage(monkeypatch, tmp_path
     monkeypatch.setattr("lynchpin.core.io.resolve_analysis_path", lambda _name: str(artifact))
 
     row = materialization._keylog_analysis_dataset(
-        SimpleNamespace(keylog_root=tmp_path / "keylog")
+        SimpleNamespace(keylog_root=tmp_path / "keylog", sinnix_root=tmp_path / "sinnix")
     )
 
     assert row.name == "keylog_analysis"
