@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import functools
+import json
 import os
 import re
-from collections.abc import Sequence
+import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
 ProjectClassifier = Callable[[str], Optional[str]]
 PROJECT_ROOT = Path("/realm/project")
+ARCHIVED_PROJECT_ROOT = Path("/realm/archive/code-history/repos/mine")
 # Raw paths recorded before a move still identify their original project.
 PROJECT_DIRECTORY_MARKERS = ("/development/project/", "/realm/project/", "/realm/projects/")
 
@@ -18,7 +22,8 @@ PROJECT_DIRECTORY_MARKERS = ("/development/project/", "/realm/project/", "/realm
 @dataclass(frozen=True)
 class ProjectEntry:
     name: str
-    path: str
+    # ``None`` means the AgentCTL project registry owns the checkout location.
+    path: str | None
     era: str  # "pre-ai" | "mixed" | "ai"
     active: bool
     extensions: tuple[str, ...]
@@ -123,25 +128,34 @@ def classify_rust_simple(filename: str) -> str | None:
 # ── Project registry ──────────────────────────────────────────────────────────
 
 ALL_PROJECTS: dict[str, ProjectEntry] = {
-    # Active
-    "sinex": ProjectEntry("sinex", "/realm/project/sinex/repo", "ai", True, (".rs",), classify_sinex),
-    "sinex-target-vision": ProjectEntry("sinex-target-vision", "/realm/project/sinex-target-vision/repo", "ai", True, (".rs", ".py", ".md"), classify_rust_simple),
-    "sinnix": ProjectEntry("sinnix", "/realm/project/sinnix/repo", "mixed", True, (".nix",), classify_sinnix),
-    "sinity-lynchpin": ProjectEntry("sinity-lynchpin", "/realm/project/sinity-lynchpin/repo", "ai", True, (".py",), classify_sinity_analysis),
-    "polylogue": ProjectEntry("polylogue", "/realm/project/polylogue/repo", "ai", True, (".rs",), classify_rust_simple),
+    # Active; registry-owned checkouts resolve through ``agentctl project list``.
+    "sinex": ProjectEntry("sinex", None, "ai", True, (".rs",), classify_sinex),
+    "sinnix": ProjectEntry("sinnix", None, "mixed", True, (".nix",), classify_sinnix),
+    "sinity-lynchpin": ProjectEntry("sinity-lynchpin", None, "ai", True, (".py",), classify_sinity_analysis),
+    "polylogue": ProjectEntry("polylogue", None, "ai", True, (".rs",), classify_rust_simple),
+    "polylogue-sinex-common": ProjectEntry("polylogue-sinex-common", None, "ai", True, (".rs",), classify_rust_simple),
     "intercept-bounce": ProjectEntry("intercept-bounce", "/realm/project/intercept-bounce/repo", "ai", True, (".rs",), classify_rust_simple),
     "scribe-tap": ProjectEntry("scribe-tap", "/realm/project/scribe-tap/repo", "ai", True, (".c", ".h", ".py"), classify_rust_simple),
-    "knowledge-extract": ProjectEntry("knowledge-extract", "/realm/project/knowledge-extract/repo", "ai", True, (".py",), classify_rust_simple),  # sinnix-path: optional
-    "pwrank": ProjectEntry("pwrank", "/realm/project/pwrank/repo", "pre-ai", True, (".py", ".vue", ".js"), classify_rust_simple),  # sinnix-path: optional
-    "knowledgebase": ProjectEntry("knowledgebase", "/realm/archive/knowledgebase", "ai", False, (), classify_knowledgebase),
-    # Inactive
-    "WSoC13-SpaceCombat-Game": ProjectEntry("WSoC13-SpaceCombat-Game", "_inactive/WSoC13-SpaceCombat-Game", "pre-ai", False, (".cpp", ".h"), None),
-    "UselessOS": ProjectEntry("UselessOS", "_inactive/UselessOS", "pre-ai", False, (".cpp", ".h", ".s"), None),
-    "Entity-Component-System": ProjectEntry("Entity-Component-System", "_inactive/Entity-Component-System", "pre-ai", False, (".cpp", ".hpp"), None),
-    "TabHistory-ChromeExtension": ProjectEntry("TabHistory-ChromeExtension", "_inactive/TabHistory-ChromeExtension", "pre-ai", False, (".js", ".html"), None),
-    "BakeryRecipeManager": ProjectEntry("BakeryRecipeManager", "_inactive/BakeryRecipeManager", "pre-ai", False, (".cpp", ".h"), None),
-    "Studia-Picture-Binner-CSharp-Desktop-App": ProjectEntry("Studia-Picture-Binner-CSharp-Desktop-App", "_inactive/Studia-Picture-Binner-CSharp-Desktop-App", "pre-ai", False, (".cs",), None),
-    "Technikum-Praktyki-Przebiegi-Django": ProjectEntry("Technikum-Praktyki-Przebiegi-Django", "_inactive/Technikum-Praktyki-Przebiegi-Django", "pre-ai", False, (".py", ".html"), None),
+    "knowledgebase": ProjectEntry("knowledgebase", "/realm/project/knowledge-system/history/vault-repository", "ai", False, (), classify_knowledgebase),
+    # Archived histories; "@owner/..." resolves beside the owner's checkout.
+    "sinex-target-vision": ProjectEntry("sinex-target-vision", "@sinex/history/sinex-target-vision/repo", "ai", True, (".rs", ".py", ".md"), classify_rust_simple),
+    "knowledge-extract": ProjectEntry("knowledge-extract", "knowledge-extract", "ai", False, (".py",), classify_rust_simple),
+    "pwrank": ProjectEntry("pwrank", "pwrank", "pre-ai", False, (".py", ".vue", ".js"), classify_rust_simple),
+    "WSoC13-SpaceCombat-Game": ProjectEntry("WSoC13-SpaceCombat-Game", "WSoC13-SpaceCombat-Game", "pre-ai", False, (".cpp", ".h"), None),
+    "UselessOS": ProjectEntry("UselessOS", "UselessOS", "pre-ai", False, (".cpp", ".h", ".s"), None),
+    "Entity-Component-System": ProjectEntry("Entity-Component-System", "Entity-Component-System", "pre-ai", False, (".cpp", ".hpp"), None),
+    "TabHistory-ChromeExtension": ProjectEntry("TabHistory-ChromeExtension", "TabHistory-ChromeExtension", "pre-ai", False, (".js", ".html"), None),
+    "BakeryRecipeManager": ProjectEntry("BakeryRecipeManager", "BakeryRecipeManager", "pre-ai", False, (".cpp", ".h"), None),
+    "Studia-Picture-Binner-CSharp-Desktop-App": ProjectEntry("Studia-Picture-Binner-CSharp-Desktop-App", "Studia-Picture-Binner-CSharp-Desktop-App", "pre-ai", False, (".cs",), None),
+    "Technikum-Praktyki-Przebiegi-Django": ProjectEntry("Technikum-Praktyki-Przebiegi-Django", "Technikum-Praktyki-Przebiegi-Django", "pre-ai", False, (".py", ".html"), None),
+}
+
+# AgentCTL project ids that differ from Lynchpin project names.
+_REGISTRY_IDS = {
+    "lynchpin": "sinity-lynchpin",
+    "polylogue_sinex_common": "polylogue-sinex-common",
+    "target-vision": "sinex-target-vision",
+    "target vision": "sinex-target-vision",
 }
 
 
@@ -151,21 +165,29 @@ _PROJECT_ALIASES = {
     "__lynchpin_exported": "sinity-lynchpin",
     "lynchpin": "sinity-lynchpin",
     "sinity_lynchpin": "sinity-lynchpin",
+    "polylogue_sinex_common": "polylogue-sinex-common",
     "target-vision": "sinex-target-vision",
     "target vision": "sinex-target-vision",
 }
 
-_PROJECT_PREFIX_ALIASES = (
-    ("polylogue-", "polylogue"),
-    ("sinex-target-vision-", "sinex-target-vision"),
-    ("sinity-lynchpin-", "sinity-lynchpin"),
-    ("sinnix-", "sinnix"),
-)
+def _prefix_aliases() -> tuple[tuple[str, str], ...]:
+    """Worktree and branch-named fragments such as ``sinnix-feature``.
 
-_PROJECT_CONTAINS_ALIASES = (
-    ("polylogue", "polylogue"),
-    ("sinex-target-vision", "sinex-target-vision"),
-)
+    Longest stem first, so ``polylogue-sinex-common-x`` names its own project
+    instead of folding into ``polylogue``.
+    """
+    stems = {name.lower(): name for name, entry in ALL_PROJECTS.items() if entry.active}
+    stems.update(
+        (alias, project) for alias, project in _PROJECT_ALIASES.items()
+        if " " not in alias and not alias.startswith("_")
+    )
+    return tuple(
+        (stem + "-", project)
+        for stem, project in sorted(stems.items(), key=lambda item: len(item[0]), reverse=True)
+    )
+
+
+_PROJECT_PREFIX_ALIASES = _prefix_aliases()
 
 
 def canonical_project_name(value: object, *, include_inactive: bool = False) -> str | None:
@@ -205,9 +227,6 @@ def canonical_project_name(value: object, *, include_inactive: bool = False) -> 
         return alias
     for prefix, project in _PROJECT_PREFIX_ALIASES:
         if lowered.startswith(prefix):
-            return project
-    for needle, project in _PROJECT_CONTAINS_ALIASES:
-        if needle in lowered:
             return project
     return None
 
@@ -260,18 +279,86 @@ def project_for_checkout_name(name: str) -> str | None:
     return _PROJECT_ALIASES.get(lowered)
 
 
+@functools.cache
+def registry_project_roots() -> Mapping[str, Path]:
+    """Return checkout roots declared by the AgentCTL project registry.
+
+    An unavailable registry yields an empty mapping; :func:`project_path` then
+    reports each registry-owned project as unavailable instead of guessing.
+    """
+    try:
+        result = subprocess.run(
+            ["agentctl", "project", "list", "--json"],
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        payload = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    roots: dict[str, Path] = {}
+    for item in payload.get("projects", ()):
+        project_id, root = item.get("id"), item.get("root")
+        if not project_id or not root:
+            continue
+        name = _REGISTRY_IDS.get(project_id, project_id)
+        if name in ALL_PROJECTS:
+            roots[name] = Path(root)
+    return roots
+
+
 def project_path(name: str) -> Path:
-    """Return the canonical local checkout path for a registered project."""
+    """Return the local checkout path for a registered project.
+
+    Resolution order: an explicit environment override, the AgentCTL project
+    registry, then the entry's fixed path (archived histories resolve under
+    :data:`ARCHIVED_PROJECT_ROOT` or beside their owner's checkout). Raises :class:`SourceUnavailableError`
+    when no location is known; the returned path may still be absent.
+    """
+    from .errors import SourceUnavailableError
+
     entry = ALL_PROJECTS[name]
-    configured = None
-    if name in {"sinnix", "sinex", "polylogue"}:
-        configured = os.environ.get(f"{name.upper()}_ROOT")
+    configured = os.environ.get(f"{name.upper().replace('-', '_')}_ROOT")
     if name == "sinnix":
         configured = os.environ.get("LYNCHPIN_SINNIX_ROOT", configured)
-    path = Path(configured or entry.path)
+    if configured:
+        return Path(configured).resolve()
+    registered = registry_project_roots().get(name)
+    if registered is not None:
+        return registered.resolve()
+    if entry.path is None:
+        raise SourceUnavailableError(
+            name,
+            reason=f"not in the AgentCTL project registry and no {name.upper().replace('-', '_')}_ROOT override",
+        )
+    if entry.path.startswith("@"):
+        owner, _, relative = entry.path[1:].partition("/")
+        return (project_path(owner).parent / relative).resolve()
+    path = Path(entry.path)
     if not path.is_absolute():
-        path = PROJECT_ROOT / path / "repo"
+        path = ARCHIVED_PROJECT_ROOT / path
     return path.resolve()
+
+
+def resolvable_project_paths() -> dict[str, Path]:
+    """Return every registered project whose checkout location is known."""
+    from .errors import SourceUnavailableError
+
+    paths: dict[str, Path] = {}
+    for name in ALL_PROJECTS:
+        try:
+            paths[name] = project_path(name)
+        except SourceUnavailableError:
+            continue
+    return paths
+
+
+def project_checkout(name: str) -> Path:
+    """Return an existing checkout for ``name`` or raise SourceUnavailableError."""
+    from .errors import SourceUnavailableError
+
+    path = project_path(name)
+    if not path.is_dir():
+        raise SourceUnavailableError(name, path=str(path), reason="project checkout is missing")
+    return path
 
 
 # ── ProjectProfile (used by analysis/projects/) ──────────────────────────────
@@ -297,8 +384,7 @@ def project_profiles() -> dict[str, ProjectProfile]:
         "polylogue": ProjectProfile("polylogue", project_path("polylogue"), classify_rust_simple, ("src", "tests", "docs", "config"), rust_colors),
         "intercept-bounce": ProjectProfile("intercept-bounce", project_path("intercept-bounce"), classify_rust_simple, ("src", "tests", "docs", "config"), rust_colors),
         "scribe-tap": ProjectProfile("scribe-tap", project_path("scribe-tap"), classify_rust_simple, ("src", "tests", "docs", "config"), rust_colors),
-        "pwrank": ProjectProfile("pwrank", project_path("pwrank"), classify_rust_simple, ("src", "tests", "docs", "config"), rust_colors),
-        "knowledge-extract": ProjectProfile("knowledge-extract", project_path("knowledge-extract"), classify_rust_simple, ("src", "tests", "docs", "config"), rust_colors),
+        "polylogue-sinex-common": ProjectProfile("polylogue-sinex-common", project_path("polylogue-sinex-common"), classify_rust_simple, ("src", "tests", "docs", "config"), rust_colors),
         "sinnix": ProjectProfile("sinnix", project_path("sinnix"), classify_sinnix, ("module", "host", "flake", "docs", "other"), {"module": "#5470c6", "host": "#91cc75", "flake": "#fac858", "docs": "#ee6666", "other": "#73c0de"}),
         "sinity-lynchpin": ProjectProfile("sinity-lynchpin", project_path("sinity-lynchpin"), classify_sinity_analysis, ("analysis", "tests", "docs", "config", "other"), analysis_colors),
         "knowledgebase": ProjectProfile("knowledgebase", project_path("knowledgebase"), classify_knowledgebase, ("docs", "config", "other"), docs_colors, extra_ignore=("archive/**",)),

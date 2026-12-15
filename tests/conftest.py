@@ -67,3 +67,20 @@ def isolate_operator_data(
     monkeypatch.setattr(config_module, "_CONFIG", None)
     yield
     config_module._CONFIG = None
+
+
+@pytest.fixture(autouse=True)
+def _no_live_convergence(request, monkeypatch):
+    """Stale reads in tests must never start a real AgentCTL converge job.
+
+    Tests marked ``convergence_request`` patch the subprocess boundary themselves.
+    """
+    if request.node.get_closest_marker("convergence_request"):
+        return
+    from lynchpin import materialization
+
+    monkeypatch.setattr(
+        materialization,
+        "request_convergence",
+        lambda: {"requested": False, "error": "convergence disabled in tests"},
+    )

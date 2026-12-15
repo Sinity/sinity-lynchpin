@@ -5,7 +5,7 @@ import json
 import os
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -90,8 +90,8 @@ def test_agentctl_plan_still_promotes_machine_and_live_sources_when_products_are
     )
     monkeypatch.setattr(
         materialization,
-        "plan_read_convergence",
-        lambda **_kwargs: SimpleNamespace(action="skip", tail_start=None, reason="ready"),
+        "substrate_read_freshness",
+        lambda **_kwargs: SimpleNamespace(current=True, serving_window=None, reason="ready"),
     )
 
     plan = agentctl_plan.build_agentctl_plan(maintenance_end=end)
@@ -106,16 +106,17 @@ def test_agentctl_plan_uses_bounded_graph_catchup_end(monkeypatch) -> None:
 
     start = date(2020, 1, 1)
     end = date(2026, 9, 1)
-    chunk_end = date(2026, 7, 25)
+    published_end = date(2026, 7, 1)
+    chunk_end = published_end + timedelta(days=materialize.CATCH_UP_MAX_DAYS)
     monkeypatch.setattr(agentctl_plan, "plan_materializations", lambda **_kwargs: [])
     monkeypatch.setattr(materialize, "_all_history_window", lambda: (start, end))
+    monkeypatch.setattr(materialize, "_catch_up_end", lambda _start, requested: min(requested, chunk_end))
     monkeypatch.setattr(
         materialization,
-        "plan_read_convergence",
-        lambda **_kwargs: materialization.ReadConvergencePlan(
-            "evidence_graph_substrate", (start, end), (start, chunk_end),
-            "converge", "bounded catch-up", "fingerprint",
-            predecessor_refresh_id="base", tail_start=date(2026, 6, 24),
+        "substrate_read_freshness",
+        lambda **_kwargs: materialization.SubstrateReadFreshness(
+            (start, end), False, "no published graph build covers the requested window",
+            "fingerprint", True, "base", (start, published_end),
         ),
     )
 

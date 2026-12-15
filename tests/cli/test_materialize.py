@@ -901,28 +901,25 @@ def test_incremental_prepares_dependent_products_for_graph_replacement_before_wr
     monkeypatch.setattr(substrate_snapshot, "main", snapshot)
     monkeypatch.setattr(substrate_promote, "run_substrate_promote", typed)
     result = materialize.main(["--all", "--promote", "--history", "incremental", "--snapshot-output", str(tmp_path / "snapshot.md"), "--progress", "quiet"])
-    if mode == "older_gap":
-        assert result == 1
-        assert observed == {}  # No hidden historical catch-up starts before the explicit repair.
+    # A publication backlog within one catch-up span is recomputed by the pass.
+    assert result == 0
+    for name in ("activity_content", "personal_daily_signals"):
+        assert (observed[name]["start"], observed[name]["end"]) == (graph_start, end)
+    if mode == "materialize":
+        assert (observed["activitywatch_event_index"]["start"], observed["activitywatch_event_index"]["end"]) == (source_start, end)
     else:
-        assert result == 0
-        for name in ("activity_content", "personal_daily_signals"):
-            assert (observed[name]["start"], observed[name]["end"]) == (graph_start, end)
-        if mode == "materialize":
-            assert (observed["activitywatch_event_index"]["start"], observed["activitywatch_event_index"]["end"]) == (source_start, end)
-        else:
-            # This dependency was absent from the maintenance plan and must run
-            # before the newly required consumer, under the explicit window.
-            assert (observed["activitywatch_derived"]["start"], observed["activitywatch_derived"]["end"]) == (graph_start, end)
+        # This dependency was absent from the maintenance plan and must run
+        # before the newly required consumer, under the explicit window.
+        assert (observed["activitywatch_derived"]["start"], observed["activitywatch_derived"]["end"]) == (graph_start, end)
+    assert observed["graph"] and observed["typed"]
+    if mode == "reuse":
+        selected = output.resolve().parent
+        observed.clear()
+        assert materialize.main(["--all", "--promote", "--history", "incremental", "--snapshot-output", str(tmp_path / "repeat.md"), "--progress", "quiet"]) == 0
+        assert "activity_content" not in observed and "personal_daily_signals" not in observed
+        assert "activitywatch_derived" not in observed
+        assert output.resolve().parent == selected
         assert observed["graph"] and observed["typed"]
-        if mode == "reuse":
-            selected = output.resolve().parent
-            observed.clear()
-            assert materialize.main(["--all", "--promote", "--history", "incremental", "--snapshot-output", str(tmp_path / "repeat.md"), "--progress", "quiet"]) == 0
-            assert "activity_content" not in observed and "personal_daily_signals" not in observed
-            assert "activitywatch_derived" not in observed
-            assert output.resolve().parent == selected
-            assert observed["graph"] and observed["typed"]
 
 
 @pytest.mark.parametrize("reuse_action", ["skip", "check-only"])
@@ -1025,9 +1022,9 @@ def test_incremental_preview_aligns_effective_windows_without_candidate_or_produ
     monkeypatch.setattr(materialize, "plan_materializations", lambda **_kwargs: plan)
     result = materialize.main(["--all", "--promote", "--history", "incremental", "--plan-json", "--progress", "quiet"])
     captured = capsys.readouterr()
-    assert reads == [database]
+    assert set(reads) == {database}
     assert database.read_bytes() == before
-    if baseline in {"ready", "backlog", "boundary"}:
+    if baseline in {"ready", "backlog", "boundary", "older_gap"}:
         assert result == 0
         rendered = {step["product"]: step for step in json.loads(captured.out)}
         for name in ("activity_content", "personal_daily_signals"):
@@ -1037,4 +1034,27 @@ def test_incremental_preview_aligns_effective_windows_without_candidate_or_produ
         assert result == 1
         assert captured.out == ""
         assert "incremental plan unavailable" in captured.err
-        assert ("no compatible published graph predecessor" if baseline == "missing" else "explicit bounded catch-up") in captured.err
+        assert "no compatible published graph predecessor" in captured.err
+
+
+def test_catch_up_end_bounds_each_pass_after_a_publication_gap(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    from datetime import timedelta
+    from lynchpin.cli import materialize
+    from lynchpin.substrate import connection
+
+    database = tmp_path / "serving.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE TABLE evidence_graph_build (start_date DATE, end_date DATE, projects VARCHAR[])")
+        conn.execute("INSERT INTO evidence_graph_build VALUES (DATE '2011-01-30', DATE '2026-10-28', [])")
+
+    @contextmanager
+    def serving():
+        with duckdb.connect(str(database), read_only=True) as conn:
+            yield SimpleNamespace(connection=conn)
+
+    monkeypatch.setattr(connection, "serving_generation", serving)
+    start, today = date(2011, 1, 30), date(2026, 12, 16)
+    first = materialize._catch_up_end(start, today)
+    assert first == date(2026, 10, 28) + timedelta(days=materialize.CATCH_UP_MAX_DAYS)
+    assert materialize._catch_up_end(start, date(2026, 11, 2)) == date(2026, 11, 2)

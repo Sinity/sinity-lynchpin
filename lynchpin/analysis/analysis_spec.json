@@ -80,20 +80,16 @@
     "branch": "HEAD"
   },
   "sinity-lynchpin": {
-    "branch": "HEAD",
-    "repo": "/realm/project/sinity-lynchpin/repo"
+    "branch": "HEAD"
   },
   "intercept-bounce": {
-    "branch": "HEAD",
-    "repo": "/realm/project/intercept-bounce/repo"
+    "branch": "HEAD"
   },
   "scribe-tap": {
-    "branch": "HEAD",
-    "repo": "/realm/project/scribe-tap/repo"
+    "branch": "HEAD"
   },
   "knowledgebase": {
-    "branch": "HEAD",
-    "repo": "/realm/archive/knowledgebase"
+    "branch": "HEAD"
   },
   "product_validation": {
     "external_markdown_roots": [

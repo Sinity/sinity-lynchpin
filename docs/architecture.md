@@ -195,10 +195,18 @@ Schema setup applies metadata, migrations, tables, indexes and views in one owne
 ## Freshness and convergence
 
 Read paths may converge an owned materialized product when its contract permits
-bounded rebuilding. Normal unpinned substrate reads use the typed convergence
-plan, durable coverage, source fingerprints, and a short freshness interval to
-reuse warm decisions and single-flight identical work. They do not launch an
-uncontrolled scan of every raw source for every query. Explicit refresh-pinned
+bounded rebuilding. The substrate has one convergence route: the AgentCTL
+`converge` operation. An unpinned substrate read compares the published
+generation with current inputs for the requested window
+(`substrate_read_freshness`): a full-scope graph build must cover the window,
+and no input visible to it may have changed since publication. A stale window
+that reaches into the trailing span incremental maintenance republishes, or
+past the published end, starts `agentctl job start --if-idle lynchpin converge`.
+The read is then answered from the published generation, reported as
+`coverage_bound` with its refresh identity and publication time. Changed inputs
+for older history are reported but do not start converge; they need an explicit
+repair operation. Reads never build a generation in-process, and a short
+freshness interval single-flights identical checks. Explicit refresh-pinned
 reads remain immutable. Status surfaces report whether a result is ready,
 degraded, missing, or stale and preserve the reason.
 Typed-table selection retains validated rows from degraded partitions while
@@ -207,16 +215,12 @@ eligibility: an error, unavailable, partial, or unknown status cannot reuse an
 earlier ready observation. A degraded partition without rows is unavailable;
 only an explicitly empty partition establishes a measured empty result.
 
-AgentCTL or nightly semantic scheduling can call
-`python -m lynchpin.cli.converge --start YYYY-MM-DD --end YYYY-MM-DD --json`
-for a serializable dry-run plan, adding `--execute` to publish bounded work and
-record the receipt in the existing freshness ledger.
 `agentctl job start lynchpin materialize_plan` previews this bounded maintenance
 selection, including check-only products. Its effective windows include graph
 consumer preparation, resolved against one read-only selected serving generation.
 It neither clones a candidate nor writes products. This is an observation, not a
 reservation: execution rechecks the graph domain under its candidate. A missing
-compatible baseline or a backlog exceeding one maintenance span is an explicit preview failure.
+compatible baseline is an explicit preview failure.
 An explicit all-products source plan is available through `python -m lynchpin.cli.materialize --all --plan-json`.
 The live machine telemetry SQLite database serves machine reads and graph
 promotion; nightly maintenance checks that source without rebuilding the large
@@ -292,10 +296,11 @@ automatically apply to the new input. Bounded promotion must recompute its
 requested replacement window; legacy row bounds do not establish such proof.
 Incremental promotion resolves its graph replacement domain before canonical
 writes and prepares ActivityContent and personal daily signals for that same
-domain. Native source tails retain their own scope. A publication backlog may
-extend the derived window by at most one current maintenance span (the interval
-from its planned source tail to its end, with a one-day minimum). Larger gaps or
-a later expansion require an explicit bounded catch-up. A missing historical
+domain. Native source tails retain their own scope. After a publication gap,
+each incremental pass ends at most `CATCH_UP_MAX_DAYS` (31) days past the
+published graph end and recomputes derived consumers across the backlog;
+repeated `converge` passes reach the present. A replacement window that widens
+after source preparation still requires an explicit bounded catch-up. A missing historical
 title-usage accumulator cannot silently turn a bounded job into a full rebuild;
 only explicit full or unbounded owner repair permits that bootstrap.
 

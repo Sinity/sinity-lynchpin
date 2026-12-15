@@ -21,15 +21,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from .errors import SourceUnavailableError
 from .projects import project_path
 
 # Placeholder for capture roots whose placement registry is unavailable.
 _UNRESOLVED_CAPTURE_ROOT = Path("/nonexistent/lynchpin-unresolved-capture-root")
+# Placeholder for a project checkout the AgentCTL registry does not declare.
+_UNREGISTERED_PROJECT_ROOT = Path("/nonexistent/lynchpin-unregistered-project")
 
 
 def _capture_path(data_root: Path, registry: Path, lane: str) -> Path:
-    from .errors import SourceUnavailableError
-
     try:
         manifest = json.loads(registry.read_text(encoding="utf-8"))
         if manifest.get("schema_version") != 1:
@@ -173,7 +174,6 @@ class LynchpinConfig:
         repo_root = Path(os.environ.get("LYNCHPIN_REPO_ROOT", Path(__file__).resolve().parents[2]))
         data_root = Path(os.environ.get("LYNCHPIN_DATA_ROOT", "/realm"))
         filesystem_layout = Path(os.environ.get("LYNCHPIN_FILESYSTEM_LAYOUT", "/etc/sinnix/filesystem-layout.json"))
-        from .errors import SourceUnavailableError
 
         layout_errors: list[str] = []
 
@@ -193,7 +193,10 @@ class LynchpinConfig:
         health_root = Path(os.environ.get("LYNCHPIN_HEALTH_ROOT", data_root / "health"))
         derived_root = Path(os.environ.get("LYNCHPIN_DERIVED_ROOT", data_root / "state/lynchpin/products"))
         libraries_root = Path(os.environ.get("LYNCHPIN_LIBRARIES_ROOT", "/realm/library"))
-        sinnix_root = project_path("sinnix")
+        try:
+            sinnix_root = project_path("sinnix")
+        except SourceUnavailableError:
+            sinnix_root = _UNREGISTERED_PROJECT_ROOT
         local_root = _default_local_root(repo_root, os.environ.get("LYNCHPIN_LOCAL_ROOT"))
         generated_root = _non_legacy_generated_path(
             os.environ.get("LYNCHPIN_GENERATED_ROOT"), local_root / "generated"
@@ -283,7 +286,7 @@ class LynchpinConfig:
         keylog_root = Path(os.environ.get("LYNCHPIN_KEYLOG_ROOT") or capture_default("keylog"))
 
         cache_dir = Path(os.environ.get("LYNCHPIN_CACHE_DIR", local_root / "cache/lynchpin"))
-        dendron_root = Path(os.environ.get("LYNCHPIN_DENDRON_ROOT", "/realm/archive/knowledgebase"))
+        dendron_root = Path(os.environ.get("LYNCHPIN_DENDRON_ROOT") or project_path("knowledgebase"))
 
         raindrop_dir = Path(os.environ.get("LYNCHPIN_RAINDROP_DIR", data_root / "account/raindrop/raw"))
         raindrop_csv = _resolve_raindrop_csv(os.environ.get("LYNCHPIN_RAINDROP_CSV"), raindrop_dir)

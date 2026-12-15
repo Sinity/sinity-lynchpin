@@ -135,16 +135,19 @@ def build_agentctl_plan(*, maintenance_end: date | None = None) -> dict[str, Any
     }
     promotion_tail_start = tail_start
     if not runnable:
-        from lynchpin.materialization import plan_read_convergence
+        from lynchpin.cli.materialize import _catch_up_end
+        from lynchpin.materialization import READ_CONVERGENCE_OVERLAP_DAYS, substrate_read_freshness
 
-        graph_plan = plan_read_convergence(window=(history_start, history_end))
-        if graph_plan.action == "converge" and graph_plan.tail_start is not None:
-            promotion_tail_start = graph_plan.tail_start
-            if graph_plan.effective_window is None:
-                raise RuntimeError("substrate maintenance has no effective window")
-            history_end = graph_plan.effective_window[1]
-        elif graph_plan.action not in {"skip", "inspect"}:
-            raise RuntimeError(f"substrate maintenance is blocked: {graph_plan.reason}")
+        freshness = substrate_read_freshness(window=(history_start, history_end))
+        if not freshness.current:
+            if freshness.serving_window is None:
+                raise RuntimeError(f"substrate maintenance is blocked: {freshness.reason}")
+            history_end = _catch_up_end(history_start, history_end)
+            promotion_tail_start = max(
+                history_start,
+                min(history_end, freshness.serving_window[1])
+                - timedelta(days=READ_CONVERGENCE_OVERLAP_DAYS),
+            )
     promotion_generation = hashlib.sha256(
         canonical_json(
             {

@@ -42,6 +42,10 @@ _PROGRESS_FORMAT = "plain"
 log = logging.getLogger(__name__)
 
 
+# Longest graph backlog one incremental promotion recomputes.
+CATCH_UP_MAX_DAYS = 31
+
+
 class _CandidateRejected(RuntimeError):
     """Abort candidate publication while preserving the serving generation."""
 
@@ -124,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             start_d, end_d = _all_history_window()
             if args.history == "incremental":
                 end_d = min(end_d, logical_date(datetime.now().astimezone()) + timedelta(days=1))
+                end_d = _catch_up_end(start_d, end_d)
             args.start = start_d.isoformat()
             args.end = end_d.isoformat()
         elif not args.start or not args.end:
@@ -511,10 +516,11 @@ def _bounded_incremental_graph_tail(
     tail = _incremental_graph_tail_start(
         conn, refresh_id=refresh_id, full_start=full_start, requested_tail_start=requested_tail_start,
     )
-    # A missed publication can leave a small gap before the normal source
-    # tail. Recompute derived consumers across it without changing native tails,
-    # but never turn a routine run into an unbounded historical bootstrap.
-    maintenance_span = max(timedelta(days=1), end - requested_tail_start)
+    # A missed publication can leave a gap before the normal source tail.
+    # Recompute derived consumers across it without changing native tails.
+    # ``_catch_up_end`` bounds each pass, so a routine run never becomes an
+    # unbounded historical bootstrap.
+    maintenance_span = max(timedelta(days=CATCH_UP_MAX_DAYS), end - requested_tail_start)
     if requested_tail_start - tail > maintenance_span:
         raise _CandidateRejected(
             1, f"published graph backlog {tail.isoformat()}..{requested_tail_start.isoformat()} "
@@ -522,6 +528,27 @@ def _bounded_incremental_graph_tail(
             "explicit bounded catch-up is required",
         )
     return tail
+
+def _catch_up_end(full_start: date, end: date) -> date:
+    """Bound one incremental pass to ``CATCH_UP_MAX_DAYS`` past the published graph.
+
+    After a long publication gap each converge pass advances the published
+    generation by at most this span; repeated passes reach the present.
+    """
+    from lynchpin.substrate.connection import serving_generation
+
+    try:
+        with serving_generation() as serving:
+            row = serving.connection.execute(
+                "SELECT max(end_date) FROM evidence_graph_build WHERE len(projects) = 0"
+            ).fetchone()
+    except Exception:  # noqa: BLE001 - without a readable generation the backlog rule decides
+        return end
+    published_end = row[0] if row else None
+    if published_end is None or published_end < full_start:
+        return end
+    return min(end, published_end + timedelta(days=CATCH_UP_MAX_DAYS))
+
 
 def _align_incremental_product_windows(plan: Any, window: tuple[date, date], *, add_missing: bool = True) -> list[Any]:
     """Recheck graph consumers and include their required window dependencies."""

@@ -125,7 +125,8 @@ def _graph_fixture_connection(
         """
         CREATE TABLE substrate_promotion_run (
             refresh_id VARCHAR,
-            status VARCHAR
+            status VARCHAR,
+            finished_at TIMESTAMP DEFAULT TIMESTAMP '2026-09-01 00:00:00'
         )
         """
     )
@@ -161,7 +162,7 @@ def _graph_fixture_connection(
             """,
             [start, end],
         )
-    conn.execute("INSERT INTO substrate_promotion_run VALUES ('base', 'ok')")
+    conn.execute("INSERT INTO substrate_promotion_run (refresh_id, status) VALUES ('base', 'ok')")
     conn.execute(
         """
         INSERT INTO substrate_source_status VALUES
@@ -198,7 +199,8 @@ def _incremental_graph_fixture():
         """
     )
     conn.execute(
-        "CREATE TABLE substrate_promotion_run (refresh_id VARCHAR, status VARCHAR)"
+        "CREATE TABLE substrate_promotion_run (refresh_id VARCHAR, status VARCHAR, "
+        "finished_at TIMESTAMP DEFAULT TIMESTAMP '2026-09-08')"
     )
     conn.execute(
         """
@@ -216,7 +218,7 @@ def _incremental_graph_fixture():
          TIMESTAMP '2026-09-08', TIMESTAMP '2026-09-08', 'new', 'base', DATE '2026-09-01')
         """
     )
-    conn.execute("INSERT INTO substrate_promotion_run VALUES ('base', 'ok'), ('tail', 'degraded')")
+    conn.execute("INSERT INTO substrate_promotion_run (refresh_id, status) VALUES ('base', 'ok'), ('tail', 'degraded')")
     conn.execute(
         "INSERT INTO substrate_source_status VALUES "
         "('base', 'evidence_graph', 'ok', TIMESTAMP '2026-09-07'), "
@@ -230,12 +232,12 @@ def test_incremental_graph_fingerprint_checks_visible_historical_predecessor(mon
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 8, 24), date(2026, 8, 25))
         )
     finally:
         conn.close()
-    assert plan.action == "converge"
+    assert not plan.current
 
 
 def test_incremental_graph_fingerprint_checks_both_sides_of_tail_boundary(monkeypatch) -> None:
@@ -243,12 +245,12 @@ def test_incremental_graph_fingerprint_checks_both_sides_of_tail_boundary(monkey
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 8, 31), date(2026, 9, 2))
         )
     finally:
         conn.close()
-    assert plan.action == "converge"
+    assert not plan.current
 
 
 def test_incremental_graph_fingerprint_skips_current_tail(monkeypatch) -> None:
@@ -256,12 +258,12 @@ def test_incremental_graph_fingerprint_skips_current_tail(monkeypatch) -> None:
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 9, 2), date(2026, 9, 3))
         )
     finally:
         conn.close()
-    assert plan.action == "skip"
+    assert plan.current
 
 
 def test_incremental_graph_fingerprint_rejects_missing_visible_predecessor(monkeypatch) -> None:
@@ -272,12 +274,12 @@ def test_incremental_graph_fingerprint_rejects_missing_visible_predecessor(monke
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 8, 24), date(2026, 8, 25))
         )
     finally:
         conn.close()
-    assert plan.action == "converge"
+    assert not plan.current
 
 
 def test_incremental_graph_fingerprint_rejects_visible_predecessor_cycle(monkeypatch) -> None:
@@ -290,12 +292,12 @@ def test_incremental_graph_fingerprint_rejects_visible_predecessor_cycle(monkeyp
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 8, 24), date(2026, 8, 25))
         )
     finally:
         conn.close()
-    assert plan.action == "converge"
+    assert not plan.current
 
 
 def test_incremental_graph_fingerprint_rejects_tail_without_predecessor(monkeypatch) -> None:
@@ -308,12 +310,12 @@ def test_incremental_graph_fingerprint_rejects_tail_without_predecessor(monkeypa
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 8, 24), date(2026, 8, 25))
         )
     finally:
         conn.close()
-    assert plan.action == "converge"
+    assert not plan.current
 
 
 def test_incremental_graph_fingerprint_rejects_malformed_ancestor_tail(monkeypatch) -> None:
@@ -327,12 +329,12 @@ def test_incremental_graph_fingerprint_rejects_malformed_ancestor_tail(monkeypat
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
     try:
-        plan = materialization.plan_read_convergence(
+        plan = materialization.substrate_read_freshness(
             window=(date(2026, 8, 24), date(2026, 8, 25))
         )
     finally:
         conn.close()
-    assert plan.action == "converge"
+    assert not plan.current
 
 
 def _result(name: str, *, changed: bool = False) -> materialization.MaterializationResult:
@@ -384,137 +386,6 @@ def test_warm_read_is_a_noop_after_the_first_durable_check(monkeypatch) -> None:
     assert calls == 1
 
 
-def test_missing_tail_uses_only_the_bounded_tail(monkeypatch) -> None:
-    before = _row("activitywatch", last=date(2026, 8, 3))
-    monkeypatch.setattr(materialization, "_audit_one", lambda *_args, **_kwargs: before)
-
-    plan = materialization.plan_read_convergence(
-        product="activitywatch",
-        window=(date(2026, 8, 1), date(2026, 8, 6)),
-    )
-
-    assert plan.action == "converge"
-    assert plan.effective_window == (date(2026, 8, 3), date(2026, 8, 6))
-
-
-def test_graph_read_uses_broad_predecessor_with_bounded_tail(monkeypatch) -> None:
-    predecessor_start = date(2011, 1, 30)
-    predecessor_end = date(2026, 9, 30)
-    requested = (date(2026, 9, 6), date(2026, 9, 8))
-    conn = _graph_fixture_connection(
-        start=predecessor_start,
-        end=predecessor_end,
-        input_fingerprint="old",
-    )
-    _patch_serving_generation(monkeypatch, conn)
-    monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
-    try:
-        plan = materialization.plan_read_convergence(window=requested)
-    finally:
-        conn.close()
-
-    assert plan.action == "converge"
-    assert plan.predecessor_refresh_id == "base"
-    assert plan.effective_window == (predecessor_start, predecessor_end)
-    assert plan.tail_start == requested[0]
-    assert requested[1] - plan.tail_start <= timedelta(days=materialization.READ_CONVERGENCE_MAX_DAYS)
-
-
-def test_long_history_graph_catches_up_in_bounded_monotonic_chunks(monkeypatch) -> None:
-    start = date(2011, 1, 30)
-    initial_end = date(2026, 7, 1)
-    requested = (start, date(2026, 9, 1))
-    conn = _graph_fixture_connection(
-        start=start, end=initial_end, input_fingerprint="current"
-    )
-    _patch_serving_generation(monkeypatch, conn)
-    monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "current")
-    try:
-        first = materialization.plan_read_convergence(window=requested)
-        assert first.action == "converge"
-        assert first.tail_start == date(2026, 6, 24)
-        assert first.effective_window == (start, date(2026, 7, 25))
-        conn.execute(
-            "INSERT INTO evidence_graph_build "
-            "(refresh_id, start_date, end_date, projects, materialized_at, "
-            "generated_at, input_fingerprint) "
-            "VALUES ('chunk', ?, ?, [], TIMESTAMP '2026-09-02', "
-            "TIMESTAMP '2026-09-02', 'current')",
-            [start, first.effective_window[1]],
-        )
-        conn.execute("INSERT INTO substrate_promotion_run VALUES ('chunk', 'ok')")
-        conn.execute(
-            "INSERT INTO substrate_source_status VALUES "
-            "('chunk', 'evidence_graph', 'ok', TIMESTAMP '2026-09-02')"
-        )
-        second = materialization.plan_read_convergence(window=requested)
-    finally:
-        conn.close()
-    assert second.action == "converge"
-    assert second.tail_start > first.tail_start
-    assert second.effective_window[1] > first.effective_window[1]
-    assert second.effective_window[1] <= requested[1]
-
-
-def test_windowless_query_inspection_reports_stale_serving_input(monkeypatch) -> None:
-    conn = _graph_fixture_connection(
-        start=date(2026, 8, 1), end=date(2026, 9, 1), input_fingerprint="old"
-    )
-    _patch_serving_generation(monkeypatch, conn)
-    monkeypatch.setattr("lynchpin.substrate.connection.generation_refresh_id", lambda _path: "base")
-    monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
-    try:
-        plan = materialization.plan_read_convergence(window=None)
-        monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "old")
-        current_plan = materialization.plan_read_convergence(window=None)
-    finally:
-        conn.close()
-    assert plan.action == "blocked"
-    assert plan.serving_refresh_id == "base"
-    assert plan.serving_window == (date(2026, 8, 1), date(2026, 9, 1))
-    assert plan.source_fingerprint == "new"
-    assert current_plan.action == "inspect"
-    assert current_plan.serving_refresh_id == "base"
-
-
-def test_partial_graph_catchup_reports_coverage_bound(monkeypatch, tmp_path: Path) -> None:
-    requested = (date(2020, 1, 1), date(2026, 9, 1))
-    plan = materialization.ReadConvergencePlan(
-        "evidence_graph_substrate", requested,
-        (requested[0], date(2026, 7, 25)), "converge", "bounded tail", "current",
-        predecessor_refresh_id="base", tail_start=date(2026, 6, 24),
-    )
-    monkeypatch.setattr(materialization, "plan_read_convergence", lambda **_kwargs: plan)
-    monkeypatch.setattr(materialization, "_execute_substrate_convergence", lambda _plan: "chunk")
-    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: tmp_path / "substrate.duckdb")
-
-    result = materialization._ensure_substrate_materialized_for_read(window=requested)
-
-    assert result.status == "coverage_bound"
-    assert result.coverage["complete"] is False
-    assert result.coverage["effective_window"]["end"] == "2026-07-25"
-
-
-def test_schema45_graph_read_treats_missing_fingerprint_as_stale(monkeypatch) -> None:
-    requested = (date(2026, 9, 6), date(2026, 9, 8))
-    conn = _graph_fixture_connection(
-        start=date(2011, 1, 30),
-        end=date(2026, 9, 30),
-        input_fingerprint=None,
-        with_input_fingerprint=False,
-    )
-    _patch_serving_generation(monkeypatch, conn)
-    monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "current")
-    try:
-        plan = materialization.plan_read_convergence(window=requested)
-    finally:
-        conn.close()
-
-    assert plan.action == "converge"
-    assert plan.predecessor_refresh_id == "base"
-    assert plan.effective_window == (date(2011, 1, 30), date(2026, 9, 30))
-
-
 def test_graph_fingerprint_tracks_direct_source_file_revisions(monkeypatch, tmp_path: Path) -> None:
     from lynchpin.sources import outlook, sms
 
@@ -561,21 +432,110 @@ def test_graph_fingerprint_tracks_direct_source_file_revisions(monkeypatch, tmp_
     assert after_pst_change["outlook"] != after_csv_change["outlook"]
 
 
-def test_graph_build_without_fingerprint_is_stale(monkeypatch) -> None:
+def test_windowless_freshness_reports_serving_generation(monkeypatch) -> None:
+    conn = _graph_fixture_connection(
+        start=date(2026, 8, 1), end=date(2026, 9, 1), input_fingerprint="old"
+    )
+    _patch_serving_generation(monkeypatch, conn)
+    monkeypatch.setattr("lynchpin.substrate.connection.generation_refresh_id", lambda _path: "base")
+    monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
+    try:
+        stale = materialization.substrate_read_freshness(window=None)
+        monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "old")
+        current = materialization.substrate_read_freshness(window=None)
+    finally:
+        conn.close()
+    assert not stale.current and stale.convergeable
+    assert stale.serving_refresh_id == "base"
+    assert stale.serving_window == (date(2026, 8, 1), date(2026, 9, 1))
+    assert stale.published_at is not None
+    assert current.current
+
+
+@pytest.mark.parametrize("fingerprint_column", [True, False])
+def test_build_without_matching_fingerprint_is_stale(monkeypatch, fingerprint_column) -> None:
     requested = (date(2026, 9, 6), date(2026, 9, 8))
     conn = _graph_fixture_connection(
-        start=requested[0], end=requested[1], input_fingerprint=None
+        start=date(2011, 1, 30), end=date(2026, 9, 8), input_fingerprint=None,
+        with_input_fingerprint=fingerprint_column,
     )
     _patch_serving_generation(monkeypatch, conn)
     monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "current")
     try:
-        plan = materialization.plan_read_convergence(window=requested)
+        freshness = materialization.substrate_read_freshness(window=requested)
     finally:
         conn.close()
+    assert not freshness.current
+    assert freshness.convergeable
 
-    assert plan.action == "converge"
-    assert plan.predecessor_refresh_id == "base"
-    assert plan.tail_start == requested[1] - timedelta(days=materialization.READ_CONVERGENCE_OVERLAP_DAYS)
+
+def test_freshness_is_judged_per_requested_window(monkeypatch) -> None:
+    conn = _graph_fixture_connection(
+        start=date(2011, 1, 30), end=date(2026, 10, 28), input_fingerprint="old"
+    )
+    _patch_serving_generation(monkeypatch, conn)
+    monkeypatch.setattr(materialization, "_substrate_fingerprint", lambda *_args: "new")
+    try:
+        history = materialization.substrate_read_freshness(window=(date(2026, 3, 1), date(2026, 3, 8)))
+        tail = materialization.substrate_read_freshness(window=(date(2026, 10, 25), date(2026, 10, 28)))
+        gap = materialization.substrate_read_freshness(window=(date(2026, 12, 1), date(2026, 12, 15)))
+    finally:
+        conn.close()
+    assert not history.current and not history.convergeable
+    assert not tail.current and tail.convergeable
+    assert not gap.current and gap.convergeable
+    assert gap.serving_window == (date(2011, 1, 30), date(2026, 10, 28))
+
+
+@pytest.mark.convergence_request
+def test_stale_read_requests_agentctl_converge_and_serves_published_generation(monkeypatch, tmp_path: Path) -> None:
+    published = materialization.SubstrateReadFreshness(
+        (date(2026, 12, 1), date(2026, 12, 15)), False, "no published graph build covers the requested window",
+        "fp", True, "base", (date(2011, 1, 30), date(2026, 10, 28)),
+        published_at=__import__("datetime").datetime(2026, 10, 27, 23, 0),
+    )
+    calls: list[tuple[str, ...]] = []
+
+    class Completed:
+        returncode = 0
+        stdout = '{"job_id": 7}'
+        stderr = ""
+
+    def run(command, **_kwargs):
+        calls.append(tuple(command))
+        return Completed()
+
+    monkeypatch.setattr(materialization, "substrate_read_freshness", lambda **_kwargs: published)
+    monkeypatch.setattr(materialization.subprocess, "run", run)
+    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: tmp_path / "substrate.duckdb")
+
+    result = materialization._ensure_substrate_materialized_for_read(window=published.requested_window)
+
+    assert calls == [materialization.CONVERGE_COMMAND]
+    assert "--if-idle" in calls[0]
+    assert result.status == "coverage_bound"
+    assert result.changed is False
+    assert result.source_high_water["serving_refresh_id"] == "base"
+    assert result.source_high_water["published_at"] == "2026-10-27T23:00:00"
+    assert result.coverage["convergence"] == {"requested": True, "job": {"job_id": 7}}
+
+
+def test_unconvergeable_stale_history_does_not_start_converge(monkeypatch, tmp_path: Path) -> None:
+    stale = materialization.SubstrateReadFreshness(
+        (date(2026, 3, 1), date(2026, 3, 8)), False, "history changed", "fp", False, "base",
+    )
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("historical repair is explicit")
+
+    monkeypatch.setattr(materialization, "substrate_read_freshness", lambda **_kwargs: stale)
+    monkeypatch.setattr(materialization, "request_convergence", fail)
+    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: tmp_path / "substrate.duckdb")
+
+    result = materialization._ensure_substrate_materialized_for_read(window=stale.requested_window)
+
+    assert result.status == "coverage_bound"
+    assert "convergence" not in result.coverage
 
 
 def test_identical_concurrent_reads_single_flight_the_materializer(monkeypatch) -> None:

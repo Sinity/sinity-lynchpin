@@ -100,8 +100,13 @@ def mcp_runtime_status() -> dict[str, Any]:
     else:
         substrate_error = None
 
+    from lynchpin.core.config import get_config
+
     live_tools = registered_tool_names()
     return {
+        # Capture roots fall back to an unresolved placeholder when the Sinnix
+        # filesystem layout registry is missing or invalid; this names why.
+        "filesystem_layout_error": get_config().filesystem_layout_error,
         "package_root": str(package_root),
         "repo_root": str(repo_root) if repo_root else None,
         "uses_repo_source": bool(repo_root and str(package_root).startswith(str(repo_root))),

@@ -203,7 +203,7 @@ class CommitSession:
 @dataclass(frozen=True)
 class RepoInfo:
     name: str
-    path: Path
+    path: Optional[Path]
     exists: bool
     branch: Optional[str]
     head: Optional[str]

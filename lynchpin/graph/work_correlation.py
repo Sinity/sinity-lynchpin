@@ -786,22 +786,7 @@ def _format_counts(counts: dict[str, int]) -> str:
 
 
 def _normalize_project(value: object) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    text = text.rstrip("/").removesuffix(".git")
-    if "/" in text:
-        if "/realm/project/" in text:
-            text = text.split("/realm/project/", 1)[1].split("/", 1)[0]
-        else:
-            text = text.rsplit("/", 1)[-1]
-    aliases = {
-        "lynchpin": "sinity-lynchpin",
-        "sinity_lynchpin": "sinity-lynchpin",
-    }
-    return canonical_project_name(aliases.get(text, text))
+    return canonical_project_name(value)
 
 
 __all__ = [

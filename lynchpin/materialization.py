@@ -19,7 +19,7 @@ import logging
 import os
 import sqlite3
 import stat
-import uuid
+import subprocess
 from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -177,14 +177,11 @@ MaterializationBudget = Literal["inline", "manual"]
 _PRODUCT_REFRESHED_AT: dict[str, float] = {}
 _MATERIALIZATION_RECEIPT_LOCK = Lock()
 READ_CONVERGENCE_FRESHNESS_SECONDS = 30.0
-READ_CONVERGENCE_MAX_DAYS = 31
+# Incremental maintenance republishes this trailing span of a generation;
+# older history changes only through explicit repair operations.
 READ_CONVERGENCE_OVERLAP_DAYS = 7
-_READ_CONVERGENCE_OVERLAPS = {
-    "activitywatch": 2,
-    "activitywatch_event_index": 2,
-    "activity_content": 2,
-    "activitywatch_derived": 2,
-}
+# The one route that advances the published substrate.
+CONVERGE_COMMAND = ("agentctl", "job", "start", "--if-idle", "--json", "lynchpin", "converge")
 _READ_CONVERGENCE_LOCK = Lock()
 _READ_CONVERGENCE_FLIGHTS: dict[str, Future["MaterializationResult"]] = {}
 _READ_CONVERGENCE_CACHE: dict[str, tuple[float, "MaterializationResult"]] = {}
@@ -292,32 +289,30 @@ class MaterializationResult:
 
 
 @dataclass(frozen=True)
-class ReadConvergencePlan:
-    """Bounded decision shared by ordinary reads and scheduled maintenance."""
+class SubstrateReadFreshness:
+    """Whether the serving generation is current for one requested window."""
 
-    product: str
     requested_window: tuple[date, date] | None
-    effective_window: tuple[date, date] | None
-    action: str
+    current: bool
     reason: str
     source_fingerprint: str
-    predecessor_refresh_id: str | None = None
-    tail_start: date | None = None
+    #: Whether the converge operation can make the window current. Changed
+    #: inputs for history before the maintained tail need explicit repair.
+    convergeable: bool = True
     serving_refresh_id: str | None = None
     serving_window: tuple[date, date] | None = None
+    published_at: datetime | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
-            "product": self.product,
             "requested_window": _window_payload(self.requested_window),
-            "effective_window": _window_payload(self.effective_window),
-            "action": self.action,
+            "current": self.current,
+            "convergeable": self.convergeable,
             "reason": self.reason,
             "source_fingerprint": self.source_fingerprint,
-            "predecessor_refresh_id": self.predecessor_refresh_id,
-            "tail_start": self.tail_start.isoformat() if self.tail_start else None,
             "serving_refresh_id": self.serving_refresh_id,
             "serving_window": _window_payload(self.serving_window),
+            "published_at": self.published_at.isoformat() if self.published_at else None,
         }
 
 
@@ -823,369 +818,151 @@ def _substrate_lineage_fingerprint_current(
     return True
 
 
-def _substrate_predecessor(
-    conn: Any,
-    window: tuple[date, date],
-) -> dict[str, Any] | None:
-    params: list[Any] = [window[0], window[0] - timedelta(days=READ_CONVERGENCE_MAX_DAYS)]
-    clauses = [
-        "graph.start_date <= ?",
-        "graph.end_date >= ?",
-        "len(graph.projects) = 0",
-        "promotion.status IN ('ok', 'degraded')",
-        "EXISTS (SELECT 1 FROM substrate_source_status AS readiness "
-        "WHERE readiness.refresh_id = graph.refresh_id "
-        "AND readiness.source = 'evidence_graph' AND readiness.status = 'ok')",
-    ]
-    sql = (
-        "SELECT graph.refresh_id, graph.start_date, graph.end_date, graph.materialized_at "
-        "FROM evidence_graph_build AS graph "
-        "JOIN substrate_promotion_run AS promotion ON promotion.refresh_id = graph.refresh_id "
-        "WHERE " + " AND ".join(clauses) +
-        " ORDER BY graph.end_date DESC, graph.start_date DESC, "
-        "graph.materialized_at DESC LIMIT 1"
-    )
-    row = conn.execute(sql, params).fetchone()
-    if row is None:
-        return None
-    return {
-        "refresh_id": str(row[0]),
-        "start": row[1],
-        "end": row[2],
-        "materialized_at": row[3],
-    }
-
-
-def plan_read_convergence(
+def substrate_read_freshness(
     *,
-    product: str = "evidence_graph_substrate",
     window: tuple[date, date] | None = None,
     cfg: LynchpinConfig | None = None,
-) -> ReadConvergencePlan:
-    """Return the bounded convergence decision used by reads and maintenance."""
-    cfg = cfg or get_config()
-    if product != "evidence_graph_substrate":
-        row = _audit_one(product, cfg=cfg)
-        if row.status == "ready" and _materialized_enough_for_window(row, window):
-            return ReadConvergencePlan(
-                product,
-                window,
-                None,
-                "skip",
-                "durable coverage and source fingerprint are current",
-                _dataset_fingerprint(row),
-            )
-        effective = window
-        if window is not None and row.last_date is not None:
-            overlap = _READ_CONVERGENCE_OVERLAPS.get(
-                product, READ_CONVERGENCE_OVERLAP_DAYS
-            )
-            effective = (
-                max(window[0], min(row.last_date, window[1] - timedelta(days=overlap))),
-                window[1],
-            )
-        return ReadConvergencePlan(
-            product,
-            window,
-            effective,
-            "converge",
-            row.reason,
-            _dataset_fingerprint(row),
-        )
+) -> SubstrateReadFreshness:
+    """Compare the serving generation with current inputs for one read window.
 
+    A window is current when a published full-scope build covers it and no
+    input visible to that window changed since. A stale window is convergeable
+    when it reaches into the trailing span incremental maintenance republishes
+    (or past the published end); older history needs explicit repair, so
+    converge is not requested for it. An omitted window means the latest
+    full-scope build.
+    """
     from .substrate.connection import generation_refresh_id, serving_generation
 
-    if window is None:
-        try:
-            with serving_generation() as generation:
-                refresh_id = generation_refresh_id(generation.database_path)
-                conn = generation.connection
-                fingerprint = _substrate_fingerprint(conn, cfg)
-                has_fingerprint = conn.execute(
-                    "SELECT 1 FROM information_schema.columns "
-                    "WHERE table_schema = 'main' AND table_name = 'evidence_graph_build' "
-                    "AND column_name = 'input_fingerprint' LIMIT 1"
-                ).fetchone() is not None
-                fingerprint_column = "input_fingerprint" if has_fingerprint else "NULL"
-                build_row = conn.execute(
-                    "SELECT refresh_id, start_date, end_date, "
-                    f"{fingerprint_column} FROM evidence_graph_build "
-                    "WHERE len(projects) = 0 "
-                    "ORDER BY end_date DESC, materialized_at DESC LIMIT 1"
-                ).fetchone()
-        except Exception as exc:
-            return ReadConvergencePlan(
-                product, None, None, "blocked", str(exc), "unavailable"
-            )
-        serving_window = (build_row[1], build_row[2]) if build_row else None
-        current = bool(
-            build_row and build_row[3] == fingerprint
-            and str(build_row[0]) == refresh_id
-        )
-        return ReadConvergencePlan(
-            product,
-            None,
-            None,
-            "inspect" if current else "blocked",
-            (
-                "serving graph input fingerprint is current"
-                if current else "serving graph input fingerprint or refresh differs from current inputs"
-            ),
-            fingerprint,
-            serving_refresh_id=refresh_id,
-            serving_window=serving_window,
-        )
-
+    cfg = cfg or get_config()
     try:
         with serving_generation() as generation:
             conn = generation.connection
+            refresh_id = generation_refresh_id(generation.database_path)
             fingerprint = _substrate_fingerprint(conn, cfg)
-            build = _substrate_build_for_window(conn, window)
-            stale_status = build is not None and bool(
+            published = conn.execute(
+                "SELECT max(finished_at) FROM substrate_promotion_run "
+                "WHERE status IN ('ok', 'degraded')"
+            ).fetchone()
+            published_at = published[0] if published else None
+            build = _latest_full_build(conn) if window is None else _substrate_build_for_window(conn, window)
+            if build is None:
+                latest = _latest_full_build(conn)
+                return SubstrateReadFreshness(
+                    window, False,
+                    "no published graph build covers the requested window",
+                    fingerprint, True, refresh_id,
+                    (latest["start"], latest["end"]) if latest else None, published_at,
+                )
+            serving_window = (build["start"], build["end"])
+            stale_status = bool(
                 conn.execute(
                     "SELECT 1 FROM substrate_source_status "
                     "WHERE recorded_at > ? AND refresh_id <> ? LIMIT 1",
                     [build["materialized_at"], build["refresh_id"]],
                 ).fetchone()
             )
-            stale_inputs = build is not None and not _substrate_lineage_fingerprint_current(
-                conn, build, window, fingerprint
+            inputs_current = _substrate_lineage_fingerprint_current(
+                conn, build, window or serving_window, fingerprint
             )
-            stale = bool(stale_status or stale_inputs)
-            if build is not None and not stale:
-                return ReadConvergencePlan(
-                    product,
-                    window,
-                    None,
-                    "skip",
-                    "durable graph coverage and source fingerprint are current",
-                    fingerprint,
-                )
-            predecessor = _substrate_predecessor(conn, window)
-    except Exception as exc:
-        return ReadConvergencePlan(
-            product,
-            window,
-            None,
-            "blocked",
-            f"substrate coverage inspection failed: {exc}",
-            "unavailable",
+    except Exception as exc:  # noqa: BLE001 - an uninspectable generation is not current
+        return SubstrateReadFreshness(
+            window, False, f"substrate coverage inspection failed: {exc}", "unavailable"
         )
-    requested_start, requested_end = window
-    if predecessor is None:
-        return ReadConvergencePlan(
-            product,
-            window,
-            None,
-            "blocked",
-            "normal reads require an existing compatible historical base",
-            fingerprint,
+    if not stale_status and inputs_current:
+        return SubstrateReadFreshness(
+            window, True, "published graph coverage and input lineage are current for the window",
+            fingerprint, True, refresh_id, serving_window, published_at,
         )
-    effective_end = max(requested_end, predecessor["end"])
-    if requested_end > predecessor["end"]:
-        # A wide maintenance request advances the durable high-water mark in
-        # bounded chunks; the historical base remains the candidate's start.
-        tail_start = max(
-            requested_start,
-            predecessor["end"] - timedelta(days=READ_CONVERGENCE_OVERLAP_DAYS),
-        )
-        effective_end = min(
-            effective_end, tail_start + timedelta(days=READ_CONVERGENCE_MAX_DAYS)
-        )
-    else:
-        tail_start = min(
-            requested_start,
-            predecessor["end"] - timedelta(days=READ_CONVERGENCE_OVERLAP_DAYS),
-        )
-    if effective_end - tail_start > timedelta(days=READ_CONVERGENCE_MAX_DAYS):
-        return ReadConvergencePlan(
-            product,
-            window,
-            None,
-            "blocked",
-            f"compatible predecessor tail exceeds the {READ_CONVERGENCE_MAX_DAYS}-day read budget",
-            fingerprint,
-            predecessor_refresh_id=predecessor["refresh_id"],
-        )
-    effective = (predecessor["start"], effective_end)
-    return ReadConvergencePlan(
-        product,
-        window,
-        effective,
-        "converge",
-        "compatible graph predecessor has a bounded missing or stale tail",
-        fingerprint,
-        predecessor_refresh_id=predecessor["refresh_id"],
-        tail_start=tail_start,
+    convergeable = window is None or window[1] > build["end"] - timedelta(days=READ_CONVERGENCE_OVERLAP_DAYS)
+    reason = (
+        "inputs changed after the generation covering the window was published"
+        if convergeable
+        else "inputs changed for history before the maintained tail; explicit repair is required"
+    )
+    return SubstrateReadFreshness(
+        window, False, reason, fingerprint, convergeable, refresh_id, serving_window, published_at
     )
 
 
-def _execute_substrate_convergence(plan: ReadConvergencePlan) -> str:
-    from .cli.substrate_snapshot import _snapshot_refresh_id
-    from .cli.substrate_snapshot import main as snapshot_main
-    from .substrate.connection import bind_candidate_publication, candidate_generation
+def _latest_full_build(conn: Any) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT start_date, end_date FROM evidence_graph_build "
+        "WHERE len(projects) = 0 ORDER BY end_date DESC, materialized_at DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    return _substrate_build_for_window(conn, (row[0], row[1]))
 
-    if plan.effective_window is None:
-        raise ValueError("substrate convergence plan is incomplete")
-    start, end = plan.effective_window
-    generation_id = f"{plan.source_fingerprint[:16]}-{uuid.uuid4().hex[:12]}"
-    refresh_id = _snapshot_refresh_id(
-        start=start, end=end, projects=(), generation=generation_id
-    )
-    with candidate_generation(receipt_refresh_id=refresh_id) as candidate:
-        args = [
-            "--start",
-            start.isoformat(),
-            "--end",
-            end.isoformat(),
-            "--existing-products",
-            "--graph-only",
-            "--input-fingerprint",
-            plan.source_fingerprint,
-            "--graph-generation",
-            generation_id,
-            "--progress",
-            "quiet",
-        ]
-        if plan.action == "converge":
-            if plan.tail_start is None:
-                raise ValueError("incremental substrate convergence plan lacks tail start")
-            args[4:4] = ["--incremental-tail-start", plan.tail_start.isoformat()]
-        code = snapshot_main(args)
-        if code:
-            raise RuntimeError(f"bounded substrate convergence exited with code {code}")
-        bind_candidate_publication(candidate, refresh_id)
-    return refresh_id
+
+def request_convergence() -> dict[str, Any]:
+    """Ask AgentCTL to run the converge operation unless one is already active."""
+    try:
+        result = subprocess.run(
+            CONVERGE_COMMAND, capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"requested": False, "error": f"{type(exc).__name__}: {exc}"}
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()[:500]
+        return {"requested": False, "error": detail or f"agentctl exited {result.returncode}"}
+    try:
+        job: Any = json.loads(result.stdout) if result.stdout.strip() else None
+    except ValueError:
+        job = result.stdout.strip()[:500]
+    return {"requested": True, "job": job}
+
 
 
 def _ensure_substrate_materialized_for_read(
     *, window: tuple[date, date] | None
 ) -> MaterializationResult:
+    """Serve the published generation and request convergence when stale.
+
+    Reads never build a generation in-process. A stale window starts the
+    AgentCTL ``converge`` operation (at most one at a time) and the read is
+    answered from the published generation, labelled with its publication time.
+    """
     from .substrate.connection import substrate_path
 
     started = datetime.now(timezone.utc)
-    plan = plan_read_convergence(window=window)
-    if plan.action != "converge":
-        status: MaterializationStatus = (
-            "ready" if plan.action in {"skip", "inspect"} else "blocked"
-        )
+    freshness = substrate_read_freshness(window=window)
+    published = freshness.published_at.isoformat() if freshness.published_at else None
+    high_water: dict[str, Any] = {
+        "source_fingerprint": freshness.source_fingerprint,
+        "serving_refresh_id": freshness.serving_refresh_id,
+        "published_at": published,
+    }
+    coverage: dict[str, Any] = {
+        "requested_window": _window_payload(window),
+        "serving_window": _window_payload(freshness.serving_window),
+    }
+    if freshness.current:
         return MaterializationResult(
-            plan.product,
-            status,
-            False,
-            plan.reason,
-            _elapsed_ms(started),
-            (substrate_path(),),
-            {"source_fingerprint": plan.source_fingerprint,
-             "serving_refresh_id": plan.serving_refresh_id},
-            {"requested_window": _window_payload(window), "action": plan.action,
-             "serving_window": _window_payload(plan.serving_window)},
+            "evidence_graph_substrate", "ready", False, freshness.reason,
+            _elapsed_ms(started), (substrate_path(),), high_water, coverage,
         )
-    try:
-        refresh_id = _execute_substrate_convergence(plan)
-    except Exception as exc:
-        return MaterializationResult(
-            plan.product,
-            "failed",
-            False,
-            str(exc),
-            _elapsed_ms(started),
-            (substrate_path(),),
-            {"source_fingerprint": plan.source_fingerprint},
-            {"requested_window": _window_payload(window), "action": plan.action},
-            (type(exc).__name__,),
+    if freshness.convergeable:
+        convergence = request_convergence()
+        coverage["convergence"] = convergence
+        requested = (
+            "converge requested through AgentCTL"
+            if convergence.get("requested")
+            else f"converge request failed: {convergence.get('error')}"
         )
-    assert plan.effective_window is not None
-    complete = window is None or plan.effective_window[1] >= window[1]
+    else:
+        requested = "converge cannot republish this window"
     return MaterializationResult(
-        plan.product,
-        "updated" if complete else "coverage_bound",
-        True,
-        "bounded substrate tail converged; requested coverage remains incomplete"
-        if not complete
-        else "bounded substrate tail converged and one generation was published",
+        "evidence_graph_substrate",
+        "coverage_bound",
+        False,
+        f"{freshness.reason}; serving generation {freshness.serving_refresh_id} "
+        f"published {published or 'at an unknown time'}; {requested}",
         _elapsed_ms(started),
         (substrate_path(),),
-        {
-            "source_fingerprint": plan.source_fingerprint,
-            "refresh_id": refresh_id,
-        },
-        {"requested_window": _window_payload(window), "action": plan.action,
-         "effective_window": _window_payload(plan.effective_window),
-         "complete": complete},
+        high_water,
+        coverage,
     )
-
-
-def run_read_convergence(
-    plan: ReadConvergencePlan,
-    *,
-    cfg: LynchpinConfig | None = None,
-    caller: str = "scheduled_convergence",
-) -> dict[str, Any]:
-    """Execute a bounded plan and retain one diagnostic freshness receipt."""
-    if plan.action == "skip":
-        result = MaterializationResult(
-            plan.product,
-            "ready",
-            False,
-            plan.reason,
-            0,
-            (),
-            {"source_fingerprint": plan.source_fingerprint},
-            {"requested_window": _window_payload(plan.requested_window)},
-        )
-    elif plan.action == "blocked":
-        result = MaterializationResult(
-            plan.product,
-            "blocked",
-            False,
-            plan.reason,
-            0,
-            (),
-            {"source_fingerprint": plan.source_fingerprint},
-            {"requested_window": _window_payload(plan.requested_window)},
-        )
-    elif plan.product == "evidence_graph_substrate":
-        result = _ensure_substrate_materialized_for_read(window=plan.requested_window)
-    else:
-        result = ensure_materialized(
-            plan.product, window=plan.effective_window, cfg=cfg, force=True
-        )
-    from .core.freshness import FreshnessReceipt, record_receipt
-
-    receipt_id = f"convergence:{plan.product}:{datetime.now(timezone.utc).isoformat()}"
-    record_receipt(
-        FreshnessReceipt(
-            receipt_id=receipt_id,
-            target=f"materialization:{plan.product}",
-            decision="refresh_sync" if result.changed else result.status,
-            caller=caller,
-            reason=result.reason,
-            requested_start=(
-                plan.requested_window[0].isoformat() if plan.requested_window else None
-            ),
-            requested_end=(
-                plan.requested_window[1].isoformat() if plan.requested_window else None
-            ),
-            snapshot_refresh_id=(
-                result.source_high_water.get("refresh_id")
-                if isinstance(result.source_high_water.get("refresh_id"), str)
-                else None
-            ),
-            artifact_paths=tuple(str(path) for path in result.product_paths),
-            artifact_statuses=(
-                {
-                    "status": result.status,
-                    "changed": result.changed,
-                    "source_fingerprint": plan.source_fingerprint,
-                },
-            ),
-            created_at_utc=datetime.now(timezone.utc).isoformat(),
-            elapsed_ms=result.elapsed_ms,
-            caveats=result.diagnostics,
-        )
-    )
-    return {"plan": plan.to_json(), "result": result.to_json(), "receipt_id": receipt_id}
 
 
 def substrate_materialization_snapshot(

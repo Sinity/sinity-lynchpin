@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .config import get_config
-from .projects import canonical_project_name
+from .projects import ALL_PROJECTS, PROJECT_DIRECTORY_MARKERS, canonical_project_name
 
 __all__ = ["TitleFeatures", "extract_title_features"]
 
@@ -35,16 +35,14 @@ SPINNER_CHARS = frozenset(
 TERMINAL_APPS = frozenset({"kitty", "foot", "wezterm", "alacritty"})
 BROWSER_APPS_PARTIAL = ("chrome", "firefox", "zen", "floorp")
 
-# Known projects under /realm/project/
-KNOWN_PROJECTS = frozenset({
-    "sinex", "sinnix", "sinity-lynchpin", "polylogue", "knowledgebase",
-    "sinex-target-vision", "intercept-bounce", "scribe-tap", "knowledge-extract", "pwrank",
-})
+KNOWN_PROJECTS = frozenset(name for name, entry in ALL_PROJECTS.items() if entry.active)
 
 # Claude Code status messages that have (project) in parens
 _CLAUDE_PARENS_RE = re.compile(r'\(([a-z][\w-]*)\)\s*$')
 # Realm project path
-_REALM_PROJECT_RE = re.compile(r'/realm/project?/([^/\s:;]+)')
+_REALM_PROJECT_RE = re.compile(
+    "(?:" + "|".join(re.escape(marker) for marker in PROJECT_DIRECTORY_MARKERS) + r")([^/\s:;]+)"
+)
 # Domain from URL in browser title
 _TITLE_URL_RE = re.compile(r' - https?://([^/\s]+)')
 _URL_RE = re.compile(r'https?://([^/\s]+)')
@@ -202,8 +200,7 @@ def _parse_terminal_title(app: str, title: str) -> TitleFeatures:
         if m:
             candidate = m.group(1)
             # Validate it looks like a real project, not "Fork" or "Branch"
-            if candidate in KNOWN_PROJECTS or candidate.startswith("sinex") or candidate.startswith("sinnix"):
-                project = _normalize_project(candidate)
+            project = _normalize_project(candidate)
         return TitleFeatures(
             app_kind="terminal", tool="claude-code", project=project,
             domain=None, domain_category=None,
@@ -319,20 +316,5 @@ def _parse_browser_title(app: str, title: str) -> TitleFeatures:
 
 
 def _normalize_project(raw: str) -> str | None:
-    """Normalize project name — strip trailing semicolons, underscores, etc."""
-    canonical = canonical_project_name(raw)
-    if canonical:
-        return canonical
-    cleaned = raw.rstrip(";").rstrip("_").strip()
-    if not cleaned or cleaned in (".", "..", "~"):
-        return None
-    # Map variants to canonical names
-    if cleaned.startswith("sinex") and cleaned not in KNOWN_PROJECTS:
-        return "sinex"  # sinex-target-vision, sinex-worktree, sinex__ → sinex
-    if cleaned.startswith("sinnix") and cleaned not in KNOWN_PROJECTS:
-        return "sinnix"
-    if cleaned.startswith("polylogue") and cleaned not in KNOWN_PROJECTS:
-        return "polylogue"
-    if cleaned.startswith("sinity-") and cleaned not in KNOWN_PROJECTS:
-        return "sinity-lynchpin"
-    return cleaned
+    """Resolve a project fragment through the shared project registry."""
+    return canonical_project_name(raw)

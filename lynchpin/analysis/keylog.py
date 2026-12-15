@@ -26,7 +26,7 @@ from lynchpin.core.io import (
     save_json,
 )
 from lynchpin.core.primitives import date_to_dt_range, logical_date
-from lynchpin.core.projects import project_path
+from lynchpin.core.config import get_config
 from lynchpin.ingest._manifest import atomic_write_text
 from lynchpin.materializers.partition_store import (
     ArtifactStore,
@@ -35,7 +35,7 @@ from lynchpin.materializers.partition_store import (
 )
 from lynchpin.sources import keylog
 
-DEFAULT_HYPRLAND_BINDINGS = project_path("sinnix") / "modules/features/desktop/hyprland/bindings.nix"
+DEFAULT_HYPRLAND_BINDINGS = get_config().sinnix_root / "modules/features/desktop/hyprland/bindings.nix"
 
 MODIFIER_KEYCODES = {
     "KEY_LEFTMETA": "SUPER",

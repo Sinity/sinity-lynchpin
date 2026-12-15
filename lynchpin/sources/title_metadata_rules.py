@@ -18,43 +18,12 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
-from ..core.projects import (
-    _PROJECT_ALIASES,
-    _PROJECT_CONTAINS_ALIASES,
-    _PROJECT_PREFIX_ALIASES,
-    ALL_PROJECTS,
-)
+from ..core.projects import canonical_project_name
 from .title_metadata import TitleClassification, hash_title
 
 __all__ = ["classify_title_via_rules"]
 
 
-# Build the project-slug match set once. Includes canonical names, aliases,
-# and prefix/contains stems. Lowercase-comparison.
-def _build_project_slug_set() -> frozenset[str]:
-    slugs: set[str] = set()
-    for name, entry in ALL_PROJECTS.items():
-        if entry.active:
-            slugs.add(name.lower())
-    for alias in _PROJECT_ALIASES:
-        slugs.add(alias.lower())
-    return frozenset(slugs)
-
-
-_PROJECT_SLUGS = _build_project_slug_set()
-
-_PROJECT_PREFIX_MAP: tuple[tuple[str, str], ...] = (
-    *_PROJECT_PREFIX_ALIASES,
-    *((p + "-", p) for p in (e.name for e in ALL_PROJECTS.values() if e.active)),
-    # Alias-derived prefixes: "lynchpin-foo" → sinity-lynchpin, etc.
-    *(
-        (alias + "-", canonical)
-        for alias, canonical in _PROJECT_ALIASES.items()
-        if "-" not in alias and " " not in alias and alias != canonical
-    ),
-)
-
-_PROJECT_CONTAINS_MAP: tuple[tuple[str, str], ...] = _PROJECT_CONTAINS_ALIASES
 
 # Claude Code sets the kitty title to this sentinel when /xxx-style commands
 # inject preamble text into the conversation. Whole title is sentinel text.
@@ -91,16 +60,7 @@ def _project_for_title(normalized_title: str) -> str | None:
     t = normalized_title.strip().lower()
     if not t:
         return None
-    if t in _PROJECT_SLUGS:
-        # Resolve alias to canonical via the alias dict (else identity).
-        return _PROJECT_ALIASES.get(t, t)
-    for prefix, canonical in _PROJECT_PREFIX_MAP:
-        if t.startswith(prefix):
-            return canonical
-    for substring, canonical in _PROJECT_CONTAINS_MAP:
-        if substring in t:
-            return canonical
-    return None
+    return canonical_project_name(t)
 
 
 def classify_title_via_rules(

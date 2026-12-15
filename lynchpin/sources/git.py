@@ -34,7 +34,7 @@ from ..core.coverage import CoverageBounds
 from ..core.parse import in_date_range, parse_date_from_any
 from ..core.primitives import logical_date
 from ..core.source import read_jsonl_with
-from ..core.projects import ALL_PROJECTS, PROJECT_ROOT, project_path
+from ..core.projects import ALL_PROJECTS, PROJECT_ROOT, project_checkout, project_path
 from .github import (
     GitHubItem,
     extract_commit_refs,
@@ -497,20 +497,29 @@ def _build_commit_session(
 # Repository introspection
 # ══════════════════════════════════════════════════════════════════════════════
 
-PROJECT_SPECS: Dict[str, _ProjectSpec] = {
-    name: _ProjectSpec(path=Path(p.path).expanduser(), classify=p.classify)
-    for name, p in ALL_PROJECTS.items()
-    if p.active and p.classify
-}
+def _project_names() -> list[str]:
+    return [name for name, p in ALL_PROJECTS.items() if p.active and p.classify]
+
+
+def _project_spec(repo_name: str) -> _ProjectSpec:
+    """Resolve a registered repository checkout or raise SourceUnavailableError."""
+    entry = ALL_PROJECTS.get(repo_name)
+    if entry is None or not entry.active or entry.classify is None:
+        raise SourceUnavailableError(repo_name, reason="not an active registered git project")
+    return _ProjectSpec(path=project_checkout(repo_name), classify=entry.classify)
 
 
 def repos(names: Optional[Sequence[str]] = None) -> list[RepoInfo]:
     selected = set(names) if names else None
     result: list[RepoInfo] = []
-    for name, spec in PROJECT_SPECS.items():
+    for name in _project_names():
         if selected and name not in selected:
             continue
-        path = spec.path
+        try:
+            path = project_path(name)
+        except SourceUnavailableError:
+            result.append(RepoInfo(name=name, path=None, exists=False, branch=None, head=None, last_commit_at=None))
+            continue
         exists = path.exists()
         branch = head = None
         last_commit_at = None
@@ -538,9 +547,7 @@ def repos(names: Optional[Sequence[str]] = None) -> list[RepoInfo]:
 
 
 def repo_files(repo_name: str, tracked_only: bool = True) -> Iterator[RepoFile]:
-    spec = PROJECT_SPECS.get(repo_name)
-    if not spec or not spec.path.exists():
-        return
+    spec = _project_spec(repo_name)
     path, classifier = spec.path, spec.classify
     if tracked_only:
         output = _git_output(path, ["ls-files"])
@@ -554,10 +561,7 @@ def repo_files(repo_name: str, tracked_only: bool = True) -> Iterator[RepoFile]:
 
 
 def recent_commits(repo_name: str, limit: int = 20) -> list[RepoCommitSummary]:
-    spec = PROJECT_SPECS.get(repo_name)
-    if not spec or not spec.path.exists():
-        return []
-    path = spec.path
+    path = _project_spec(repo_name).path
     output = _git_output(
         path, ["--no-pager", "log", f"-n{limit}", "--pretty=%H%x1f%an%x1f%aI%x1f%s"]
     )
@@ -683,8 +687,8 @@ def github_context_for_commits(
 
 
 def repo_tokei(repo_name: str) -> Optional[TokeiReport]:
-    spec = PROJECT_SPECS.get(repo_name)
-    if not spec or not spec.path.exists() or shutil.which("tokei") is None:
+    spec = _project_spec(repo_name)
+    if shutil.which("tokei") is None:
         return None
     try:
         result = subprocess.run(
@@ -932,8 +936,12 @@ def _repo_identity(repo_path: Path) -> str:
     """Identify a repository through its shared Git directory, across worktrees."""
     common = _run_git_checked(repo_path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
     common_path = Path(common).resolve()
-    for name, spec in PROJECT_SPECS.items():
-        if (spec.path.resolve() / ".git") == common_path:
+    for name in _project_names():
+        try:
+            root = project_path(name)
+        except SourceUnavailableError:
+            continue
+        if (root / ".git") == common_path:
             return name
     return common_path.parent.name
 

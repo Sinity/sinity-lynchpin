@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .projects import ALL_PROJECTS, PROJECT_DIRECTORY_MARKERS, canonical_project_name
+from .projects import ALL_PROJECTS, PROJECT_DIRECTORY_MARKERS, canonical_project_name, resolvable_project_paths
 
 # Closed vocabulary of activity modes produced by the classify cascade.
 # Every branch in ``classify()`` must assign one of these literals; mypy will
@@ -77,10 +77,11 @@ _PROJECT_PATTERNS = [
     (name, re.compile(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9])"))
     for name in sorted(ALL_PROJECTS, key=len, reverse=True)
 ]
-_PROJECT_RESOLVED_PATHS: list[tuple[str, Path]] = [
-    (entry.name, Path(entry.path).expanduser().resolve(strict=False))
-    for entry in ALL_PROJECTS.values()
-]
+
+
+@functools.cache
+def _project_resolved_paths() -> tuple[tuple[str, Path], ...]:
+    return tuple(resolvable_project_paths().items())
 
 
 # ── Output type ───────────────────────────────────────────────────────────────
@@ -228,9 +229,9 @@ def _project_from_path(text: str) -> str | None:
         # (nix wrapper environment). Fall back to os.environ.
         import os as _os
         raw_path = Path(text.replace("~", _os.environ.get("HOME", "/home/sinity"), 1) if text.startswith("~") else text)
-    for name, project_path in _PROJECT_RESOLVED_PATHS:
+    for name, root in _project_resolved_paths():
         try:
-            raw_path.relative_to(project_path)
+            raw_path.relative_to(root)
         except ValueError:
             continue
         else:

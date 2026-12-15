@@ -18,7 +18,7 @@ from ..core.evidence import SourceReadinessReport
 from ..core.evidence_graph import EvidenceGraph, EvidenceNode
 from ..core.projects import ALL_PROJECTS
 from ..core.projects import canonical_project_name
-from ..core.projects import project_path
+from ..core.projects import project_path, resolvable_project_paths
 from ..sources.github import GitHubItem, GitHubLifecycleClassification, classify_lifecycle, repo_slug
 from ..sources.github_context import iter_github_context
 from .evidence_graph import build_evidence_graph
@@ -101,8 +101,8 @@ def project_inventory(
 ) -> tuple[ProjectInventoryItem, ...]:
     """Return local project checkout state for registry and discovered repos."""
     candidates: dict[Path, tuple[str, bool]] = {}
-    for name, entry in ALL_PROJECTS.items():
-        candidates[project_path(name)] = (name, entry.active)
+    for name, path in resolvable_project_paths().items():
+        candidates[path] = (name, ALL_PROJECTS[name].active)
 
     if include_unregistered:
         for root in roots or (Path("/realm/project"),):

@@ -824,7 +824,7 @@ def test_blocked_materialization_surfaces_as_response_caveat(
     caveats = result["meta"].get("materialization_caveats")
     assert caveats, "expected a materialization caveat for an unmaterialized window"
     assert caveats[0]["caller"] == "project_day_correlations"
-    assert caveats[0]["status"] == "blocked"
+    assert caveats[0]["status"] == "coverage_bound"
     assert caveats[0]["window"] == ["2020-01-01", "2020-01-06"]
 
 

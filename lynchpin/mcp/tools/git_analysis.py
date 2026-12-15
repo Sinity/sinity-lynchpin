@@ -7,7 +7,12 @@ string annotations for tool parameters.
 
 from typing import Any
 
+from lynchpin.core.errors import SourceUnavailableError
 from lynchpin.mcp.tools._utils import json_safe as _json_safe
+
+
+def _unavailable(repo: str, exc: SourceUnavailableError, **empty: Any) -> dict[str, Any]:
+    return {"status": "unavailable", "repo": repo, "reason": str(exc), **empty}
 
 
 def _known_repo_names() -> list[str]:
@@ -49,9 +54,12 @@ def repo_language_stats(repo: str) -> dict[str, Any]:
     if err:
         return {"error": err, "known_repos": _known_repo_names()}
 
-    report = repo_tokei(repo)
+    try:
+        report = repo_tokei(repo)
+    except SourceUnavailableError as exc:
+        return _unavailable(repo, exc)
     if report is None:
-        return {"status": "unavailable", "repo": repo, "reason": "tokei not installed or repo not found"}
+        return {"status": "unavailable", "repo": repo, "reason": "tokei not installed"}
 
     d = asdict(report)
     return _json_safe(d)
@@ -77,13 +85,16 @@ def repo_file_list(
 
     effective_limit = min(max(limit, 1), 5000)
     files = []
-    for f in repo_files(repo, tracked_only=tracked_only):
-        if len(files) >= effective_limit:
-            break
-        files.append({
-            "relative": f.relative,
-            "category": f.category,
-        })
+    try:
+        for f in repo_files(repo, tracked_only=tracked_only):
+            if len(files) >= effective_limit:
+                break
+            files.append({
+                "relative": f.relative,
+                "category": f.category,
+            })
+    except SourceUnavailableError as exc:
+        return _unavailable(repo, exc, files=[])
 
     return {
         "repo": repo,
@@ -111,7 +122,10 @@ def repo_recent_commits(
         return {"error": err, "known_repos": _known_repo_names(), "commits": []}
 
     effective_limit = min(max(limit, 1), 200)
-    commits = recent_commits(repo, limit=effective_limit)
+    try:
+        commits = recent_commits(repo, limit=effective_limit)
+    except SourceUnavailableError as exc:
+        return _unavailable(repo, exc, commits=[])
     return {
         "repo": repo,
         "commit_count": len(commits),

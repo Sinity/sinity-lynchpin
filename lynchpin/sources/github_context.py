@@ -37,14 +37,14 @@ def active_github_repos() -> dict[str, Path]:
     ``/realm/project``, then filters to those that have a GitHub remote (i.e.
     ``repo_slug()`` returns non-None).  Does NOT import from ``graph/``.
     """
-    from ..core.projects import ALL_PROJECTS, project_path
+    from ..core.projects import resolvable_project_paths
     from .github import repo_slug
 
     result: dict[str, Path] = {}
 
     # Registered projects.
-    for name in ALL_PROJECTS:
-        path = project_path(name)
+    registered = resolvable_project_paths()
+    for name, path in registered.items():
         if not (path / ".git").exists():
             continue
         if repo_slug(path) is not None:
@@ -53,7 +53,7 @@ def active_github_repos() -> dict[str, Path]:
     # Unregistered checkouts under /realm/project.
     project_root = Path("/realm/project")
     if project_root.exists():
-        registered_paths = {project_path(name).resolve() for name in ALL_PROJECTS}
+        registered_paths = set(registered.values())
         for child in project_root.iterdir():
             if child.name.startswith(".") or child.name == "_inactive":
                 continue
