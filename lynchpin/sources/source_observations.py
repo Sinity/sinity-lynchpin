@@ -185,7 +185,6 @@ def _configured_path(source: str) -> Path | None:
         "atuin": cfg.atuin_db,
         "browser_bookmarks": cfg.browser_bookmarks_root,
         "clipboard": cfg.clipboard_live_file,
-        "codex": cfg.codex_sessions_root,
         "dendron": cfg.dendron_root,
         "git_baseline": cfg.baseline_dir / "git_numstat.jsonl",
         "gmail_takeout": cfg.accounts_root / "google/raw/takeout",
