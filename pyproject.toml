@@ -65,6 +65,10 @@ cache_dir = ".lynchpin/cache/pytest"
 # `pytest -m slow` (or remove the addopts override) when verifying claude
 # CLI / subscription auth interactively.
 addopts = "-m 'not slow'"
+# A hung test fails by name with its stack instead of stalling the whole run
+# until the job timeout.
+timeout = 120
+timeout_method = "thread"
 markers = [
     "slow: live or long-running integration coverage",
     "convergence_request: exercises the AgentCTL converge request with a patched subprocess",

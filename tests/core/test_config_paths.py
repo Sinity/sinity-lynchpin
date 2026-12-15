@@ -91,14 +91,27 @@ def test_packaged_nix_store_repo_root_defaults_to_checkout_local_root(monkeypatc
             return True
         return original_exists(self)
 
+    original_mkdir = Path.mkdir
+    created: list[Path] = []
+
+    def record_checkout_mkdir(self: Path, *args, **kwargs) -> None:
+        # The packaged checkout is hypothetical; never create it on the runner.
+        if self.is_relative_to(checkout):
+            created.append(self)
+            return
+        original_mkdir(self, *args, **kwargs)
+
     monkeypatch.setenv("LYNCHPIN_REPO_ROOT", "/nix/store/source-lynchpin")
     monkeypatch.delenv("LYNCHPIN_LOCAL_ROOT", raising=False)
+    monkeypatch.delenv("LYNCHPIN_CACHE_DIR", raising=False)
     monkeypatch.setattr(Path, "exists", fake_exists)
+    monkeypatch.setattr(Path, "mkdir", record_checkout_mkdir)
 
     cfg = LynchpinConfig.from_env()
 
     assert cfg.local_root == Path("/realm/project/sinity-lynchpin/repo/.lynchpin")
     assert cfg.cache_dir == Path("/realm/project/sinity-lynchpin/repo/.lynchpin/cache/lynchpin")
+    assert cfg.cache_dir in created
 
 
 def test_resolve_latest_dated_dir_ignores_non_dated_directories(tmp_path: Path) -> None:

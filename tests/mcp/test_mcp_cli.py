@@ -11,7 +11,6 @@ def test_mcp_help_exits_without_starting_stdio_server() -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=5,
     )
 
     assert result.returncode == 0
@@ -24,7 +23,6 @@ def test_mcp_version_exits_without_starting_stdio_server() -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=5,
     )
 
     assert result.returncode == 0
@@ -37,7 +35,6 @@ def test_mcp_catalog_guide_exits_without_starting_stdio_server() -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=20,
     )
 
     assert result.returncode == 0
@@ -56,7 +53,6 @@ def test_mcp_self_check_exits_without_starting_stdio_server() -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=20,
     )
 
     assert result.returncode == 0

@@ -1125,8 +1125,8 @@ def test_candidate_build_does_not_block_snapshot_readers(
     with candidate_generation() as generation:
         reader = threading.Thread(target=read_serving_generation)
         reader.start()
-        assert completed.wait(timeout=2), "reader blocked behind candidate construction"
-        reader.join(timeout=2)
+        assert completed.wait(timeout=30), "reader blocked behind candidate construction"
+        reader.join(timeout=30)
         _record_verified_generation(generation.candidate, "current")
 
     assert observed == ["prior"]

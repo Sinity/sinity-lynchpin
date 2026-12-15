@@ -7,10 +7,32 @@ long-running integrations and retain the caller's environment.
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+# Default fixtures encode the operator's local day (logical-day boundaries,
+# naive local capture timestamps). Pin that zone so results do not depend on
+# the runner's /etc/localtime.
+TEST_TIMEZONE = "Europe/Warsaw"
+
+# Projects whose checkout location the AgentCTL registry owns. Default tests
+# resolve them to synthetic paths instead of querying the live registry.
+REGISTRY_PROJECT_ROOT_VARS = {
+    "sinex": "SINEX_ROOT",
+    "sinnix": "LYNCHPIN_SINNIX_ROOT",
+    "sinity-lynchpin": "SINITY_LYNCHPIN_ROOT",
+    "polylogue": "POLYLOGUE_ROOT",
+    "polylogue-sinex-common": "POLYLOGUE_SINEX_COMMON_ROOT",
+}
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    os.environ["TZ"] = TEST_TIMEZONE
+    time.tzset()
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +83,9 @@ def isolate_operator_data(
     monkeypatch.setenv("LYNCHPIN_XTASK_HISTORY_ARCHIVE_DBS", "")
     # Live Chromium profiles are discovered under $HOME, not a data root.
     monkeypatch.setenv("LYNCHPIN_CHROME_PROFILE_DBS", "")
+    projects_root = root / "projects"
+    for name, variable in REGISTRY_PROJECT_ROOT_VARS.items():
+        monkeypatch.setenv(variable, str(projects_root / name / "repo"))
 
     import lynchpin.core.config as config_module
 

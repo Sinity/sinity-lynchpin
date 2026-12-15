@@ -17,7 +17,20 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
       - name: Install Nix
         uses: cachix/install-nix-action@a49548c11d9846ad46ecc0115273879b045f001c # v31
+      # Candidate generations and indexed tails require copy-on-write clones;
+      # run the suite's temporary files on a Btrfs filesystem like the
+      # managed derived root.
+      - name: Mount Btrfs test filesystem
+        run: |
+          sudo apt-get install -y --no-install-recommends btrfs-progs
+          truncate -s 8G "$RUNNER_TEMP/btrfs.img"
+          mkfs.btrfs -q "$RUNNER_TEMP/btrfs.img"
+          sudo mkdir -p /mnt/btrfs
+          sudo mount -o loop "$RUNNER_TEMP/btrfs.img" /mnt/btrfs
+          sudo install -d -o "$USER" /mnt/btrfs/tmp
       - name: Run default test suite
-        run: nix develop --command pytest -q
+        env:
+          TMPDIR: /mnt/btrfs/tmp
+        run: nix develop --command pytest -q -n auto --dist loadfile --durations=25
       - name: Build distributable package
         run: nix build .#lynchpin
