@@ -244,7 +244,7 @@ def test_explicit_operator_day_bootstrap_uses_existing_single_step(monkeypatch, 
     import pytest
     from dataclasses import replace
     from lynchpin.analysis import materialize
-    from lynchpin.analysis.operator_daily import OperatorDay
+    from lynchpin.analysis.operator_daily import OperatorDailyBuild, OperatorDay
     from lynchpin.core import config
     from lynchpin.substrate.connection import bootstrap_candidate_generation, connect, substrate_path, generation_refresh_id, substrate_read_snapshot_path
     from lynchpin.substrate.personal import load_operator_day_rows
@@ -270,8 +270,8 @@ def test_explicit_operator_day_bootstrap_uses_existing_single_step(monkeypatch, 
         calls.append((start, end, skip_slow, connection is not None))
         admission = products.ensure_materialized("activitywatch_event_index", window=(start, end + timedelta(days=1)))
         assert admission.status == "failed" and not admission.changed
-        return [OperatorDay(date=start, spotify_hours=None)]
-    monkeypatch.setattr(materialize, "operator_daily_matrix", matrix)
+        return OperatorDailyBuild(rows=[OperatorDay(date=start, spotify_hours=None)], failed_sources={})
+    monkeypatch.setattr(materialize, "build_operator_daily", matrix)
     start, end = date(2026, 1, 1), date(2026, 1, 3)
     result = materialize._promote_operator_day(start=start, end=end)
     assert calls == [(start, end, False, True)]
@@ -288,7 +288,7 @@ def test_explicit_operator_day_bootstrap_uses_existing_single_step(monkeypatch, 
     before = {p: p.read_bytes() for p in (db, db.with_suffix(".manifest.json"), substrate_read_snapshot_path())}
     def failure(*args, **kwargs):
         raise RuntimeError("synthetic source failure")
-    monkeypatch.setattr(materialize, "operator_daily_matrix", failure)
+    monkeypatch.setattr(materialize, "build_operator_daily", failure)
     with pytest.raises(RuntimeError, match="synthetic source failure"):
         materialize._promote_operator_day(start=start, end=end)
     assert all(p.read_bytes() == content for p, content in before.items())
@@ -304,3 +304,13 @@ def test_operator_day_lineage_reader_keeps_calendar_order(tmp_path):
         apply_schema(conn)
         promote_operator_day_rows(conn, refresh_id="ordered", rows=[OperatorDay(date=day) for day in reversed(days)])
         assert [row["date"] for row in load_operator_day_rows(conn, refresh_id="ordered")] == days
+
+
+def test_level_metrics_combine_by_mean_and_counts_by_sum():
+    from lynchpin.substrate.personal import _metric_uses_mean
+
+    for metric in ("stress_avg", "spo2_avg", "avg_heart_rate", "resting_heart_rate", "hrv_rmssd",
+                   "sleep_score", "vitality_score", "sleep_deep_pct", "title_metadata_matched_ratio"):
+        assert _metric_uses_mean(metric), metric
+    for metric in ("steps", "sleep_minutes", "minutes_played", "own_chars", "comment_count"):
+        assert not _metric_uses_mean(metric), metric

@@ -28,6 +28,7 @@ import logging
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from collections.abc import Iterable
 from typing import Any, Callable, Optional, TypeVar
 
 from ..core.coverage import CoverageBounds
@@ -92,7 +93,7 @@ class OperatorDay:
     wykop_comments: int = 0
     wykop_own_chars: int = 0
     reddit_comments: int = 0
-    reddit_own_chars: int = 0
+    reddit_own_words: int = 0
 
     # ── Communication ──
     sms_sent: int = 0
@@ -226,6 +227,56 @@ _COVERAGE_KEY: dict[str, str | None] = {
 }
 
 
+# OperatorDay fields each fill label writes. A failed source is reset to these
+# defaults on every day so a partial fill never leaves half-written values.
+_SOURCE_FIELDS: dict[str, tuple[str, ...]] = {
+    "activitywatch": (
+        "aw_active_hours", "aw_deep_work_min", "aw_fragmentation", "aw_dominant_project",
+        "aw_outage_hours", "aw_presence_active_hours", "aw_presence_typing_hours",
+        "aw_presence_data_gap_hours",
+    ),
+    "git": ("git_commits", "git_lines_added", "git_lines_deleted", "git_repos_active"),
+    "svn": ("svn_commits", "svn_files_changed"),
+    "health": (
+        "stress_mean", "stress_min", "stress_max", "hr_mean_bpm", "hr_resting_bpm",
+        "hrv_sdnn", "hrv_rmssd", "steps", "spo2_pct", "skin_temp_c",
+    ),
+    "sleep": ("sleep_hours", "sleep_score"),
+    "substance": ("substance_doses", "substance_mg_by_name", "substance_unique_count"),
+    "wykop": ("wykop_comments", "wykop_own_chars"),
+    "reddit": ("reddit_comments", "reddit_own_words"),
+    "sms": ("sms_sent", "sms_received"),
+    "messenger": ("messenger_sent", "messenger_received"),
+    "outlook": ("outlook_inbox", "outlook_sent"),
+    "web": ("web_visits", "web_unique_domains", "web_github_visits", "web_social_visits"),
+    "terminal": ("shell_commands",),
+    "irc": ("irc_conversations", "irc_lines"),
+    "spotify": ("spotify_hours",),
+    "keylog": (
+        "keylog_keypresses", "keylog_sessions", "keylog_keybind_uses", "keylog_unique_keybinds",
+        "keylog_keybind_families", "keylog_top_keybind_family", "keylog_top_keybind_family_uses",
+    ),
+    "machine": (
+        "machine_kill_events", "machine_peak_memory_psi_some_avg10", "machine_peak_io_psi_some_avg10",
+    ),
+    "clipboard": ("clipboard_entries",),
+    "raw_log": ("raw_log_entries",),
+    "samsung_binning": ("samsung_stress_bins", "samsung_hrv_bins"),
+    "weather": ("weather_temp_mean", "weather_precip_mm", "weather_sunshine_hours", "weather_cloud_pct"),
+    "mood": ("mood_sentiment", "mood_dominant_emotion", "mood_message_count"),
+    "web_category": ("web_nsfw_share", "web_distraction_ratio", "web_top_category"),
+    "audio_features": ("audio_energy", "audio_valence", "audio_danceability"),
+}
+
+
+@dataclass(frozen=True)
+class OperatorDailyBuild:
+    """Matrix rows plus the fill labels that raised while building them."""
+
+    rows: list[OperatorDay]
+    failed_sources: dict[str, str]
+
+
 def operator_daily_matrix(
     start: date,
     end: date,
@@ -234,6 +285,20 @@ def operator_daily_matrix(
     include_external: bool = False,
     connection: Any | None = None,
 ) -> list[OperatorDay]:
+    """Build the matrix rows; see :func:`build_operator_daily`."""
+    return build_operator_daily(
+        start, end, skip_slow=skip_slow, include_external=include_external, connection=connection,
+    ).rows
+
+
+def build_operator_daily(
+    start: date,
+    end: date,
+    *,
+    skip_slow: bool = False,
+    include_external: bool = False,
+    connection: Any | None = None,
+) -> OperatorDailyBuild:
     """Build the panoramic daily matrix for [start, end] inclusive.
 
     Args:
@@ -256,8 +321,9 @@ def operator_daily_matrix(
     still have a row (all fields at defaults, ``sources_present`` empty).
 
     Graceful degradation: every ``_fill_*`` runs through ``_try_fill`` — any
-    source that raises is logged and skipped; its columns stay at defaults and
-    it does not appear in any day's ``sources_present``.
+    source that raises is logged, its columns are reset to defaults, it does
+    not appear in any day's ``sources_present``, and it is returned in
+    ``failed_sources`` so a publisher can record the build as degraded.
 
     Missing ≠ zero / coverage clamping: ``coverage_bounds()`` is fetched once.
     A source only marks a day present (and only treats that day's zero as a
@@ -336,7 +402,7 @@ def operator_daily_matrix(
         row.sources_present = frozenset(present[d])
         row.total_known_source_count = len(present[d])
 
-    return list(rows.values())
+    return OperatorDailyBuild(rows=list(rows.values()), failed_sources=dict(ctx.failed))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -355,6 +421,7 @@ class _FillContext:
     end: date
     source: str = field(default="")  # current source label (set by _try_fill)
     connection: Any | None = None
+    failed: dict[str, str] = field(default_factory=dict)
 
     @property
     def end_exclusive(self) -> date:
@@ -419,6 +486,12 @@ def _try_fill(ctx: _FillContext, source: str, fn: Callable[[], None]) -> None:
         fn()
     except Exception as exc:
         logger.warning("operator_daily: source %r failed, skipping: %s", source, exc)
+        ctx.failed[source] = f"{type(exc).__name__}: {exc}"
+        defaults = OperatorDay(date=ctx.start)
+        for day, row in ctx.rows.items():
+            ctx.present[day].discard(source)
+            for name in _SOURCE_FIELDS.get(source, ()):
+                setattr(row, name, getattr(defaults, name))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -563,7 +636,7 @@ def _fill_reddit(ctx: _FillContext) -> None:
         if d.date in ctx.rows and ctx.mark(d.date):
             r = ctx.rows[d.date]
             r.reddit_comments = d.comment_count
-            r.reddit_own_chars = d.total_words
+            r.reddit_own_words = d.total_words
 
 
 def _fill_machine_pressure(ctx: _FillContext) -> None:
@@ -956,4 +1029,64 @@ def _fill_audio_features(ctx: _FillContext) -> None:
             r.audio_danceability = d.means.get("danceability")
 
 
-__all__ = ["OperatorDay", "operator_daily_matrix"]
+def operator_day_status(row_count: int, failed_sources: dict[str, str]) -> str:
+    """Promotion status: degraded whenever any source failed, never ok."""
+    if failed_sources:
+        return "degraded"
+    return "ok" if row_count else "empty"
+
+
+def operator_day_failure_reason(failed_sources: dict[str, str]) -> str | None:
+    if not failed_sources:
+        return None
+    return "failed sources (predecessor values kept): " + "; ".join(
+        f"{source}: {reason}" for source, reason in sorted(failed_sources.items())
+    )
+
+
+def carry_failed_sources(
+    rows: list[OperatorDay],
+    failed_sources: Iterable[str],
+    predecessor_rows: Iterable[dict[str, Any]],
+) -> None:
+    """Restore a failed source's published values from the predecessor partition.
+
+    ``predecessor_rows`` are ``load_operator_day_rows`` dicts. Only columns the
+    predecessor stored are restored, together with that source's presence on
+    days where the predecessor observed it. Days absent from the predecessor
+    keep the failed source missing.
+    """
+    import json
+
+    failed = [source for source in failed_sources if source in _SOURCE_FIELDS]
+    if not failed:
+        return
+    previous = {row["date"]: row for row in predecessor_rows}
+    for row in rows:
+        old = previous.get(row.date)
+        if old is None:
+            continue
+        present = set(row.sources_present)
+        for source in failed:
+            for name in _SOURCE_FIELDS[source]:
+                if name not in old:
+                    continue
+                value = old[name]
+                if name == "substance_mg_by_name":
+                    value = json.loads(value) if isinstance(value, str) else dict(value or {})
+                setattr(row, name, value)
+            if source in (old.get("sources_present") or ()):
+                present.add(source)
+        row.sources_present = frozenset(present)
+        row.total_known_source_count = len(present)
+
+
+__all__ = [
+    "OperatorDailyBuild",
+    "OperatorDay",
+    "build_operator_daily",
+    "carry_failed_sources",
+    "operator_daily_matrix",
+    "operator_day_failure_reason",
+    "operator_day_status",
+]

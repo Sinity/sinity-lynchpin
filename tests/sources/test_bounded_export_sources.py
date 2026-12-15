@@ -290,3 +290,28 @@ def test_wykop_iterators_filter_by_date(tmp_path) -> None:
 
     assert [comment.comment_id for comment in comments] == [2]
     assert [action.kind for action in actions] == ["minus"]
+
+
+def test_wykop_iterators_filter_by_logical_day(tmp_path) -> None:
+    """After-midnight comments belong to the previous logical day at both edges."""
+    root = tmp_path / "wykop"
+    root.mkdir()
+    stamps = {1: "2026-05-02 02:00:00", 2: "2026-05-02 12:00:00", 3: "2026-05-03 02:00:00"}
+    (root / "wykop_links_commented.jsonl").write_text(
+        "".join(
+            json.dumps({"comment_id": key, "comment_created_at": stamp, "comment_content": "x"}) + "\n"
+            for key, stamp in stamps.items()
+        ),
+        encoding="utf-8",
+    )
+    (root / "wykop_actions.jsonl").write_text(
+        "".join(json.dumps({"type": "plus", "created_at": stamp}) + "\n" for stamp in stamps.values()),
+        encoding="utf-8",
+    )
+
+    day = date(2026, 5, 2)
+    comments = list(wykop.iter_comments(root=root, start=day, end=day))
+    actions = list(wykop.iter_actions(root=root, start=day, end=day))
+
+    assert [c.comment_id for c in comments] == [2, 3]
+    assert len(actions) == 2

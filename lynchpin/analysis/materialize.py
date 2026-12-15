@@ -91,8 +91,13 @@ from .productivity_predictors import write_report as write_productivity_predicto
 from .substance_health import write_report as write_substance_health_report
 from .burnout_warning import write_report as write_burnout_warning_report
 from .quota_advisory import write_quota_advisory
-from .operator_daily import operator_daily_matrix
 from .workflow_mechanics import write_workflow_mechanics_report
+from .operator_daily import (
+    build_operator_daily,
+    carry_failed_sources,
+    operator_day_failure_reason,
+    operator_day_status,
+)
 
 
 def _out(name: str) -> str:
@@ -169,7 +174,7 @@ def _rolling_window(
 def _promote_operator_day(*, start: date | None, end: date | None) -> dict:
     from contextlib import nullcontext
     from lynchpin.substrate.connection import apply_schema, candidate_generation, connect, in_candidate_generation
-    from lynchpin.substrate.personal import promote_operator_day_rows
+    from lynchpin.substrate.personal import load_operator_day_rows, promote_operator_day_rows
     from lynchpin.materialization import prepared_product_reads
     from lynchpin.substrate.source_status import record_source_status
 
@@ -182,19 +187,39 @@ def _promote_operator_day(*, start: date | None, end: date | None) -> dict:
         with connect() as conn:
             apply_schema(conn)
             with prepared_product_reads():
-                rows = operator_daily_matrix(resolved_start, resolved_end, connection=conn)
+                build = build_operator_daily(resolved_start, resolved_end, connection=conn)
+            rows = build.rows
+            if build.failed_sources:
+                predecessor = conn.execute(
+                    "SELECT refresh_id FROM substrate_product_lineage "
+                    "WHERE product = 'operator_day' AND refresh_id != ? "
+                    "ORDER BY materialized_at DESC LIMIT 1",
+                    [refresh_id],
+                ).fetchone()
+                if predecessor is not None:
+                    carry_failed_sources(
+                        rows, build.failed_sources,
+                        load_operator_day_rows(
+                            conn, refresh_id=str(predecessor[0]),
+                            start=resolved_start, end=resolved_end,
+                        ),
+                    )
             n = promote_operator_day_rows(conn, refresh_id=refresh_id, rows=rows)
             record_source_status(
                 conn,
                 refresh_id=refresh_id,
                 source="operator_day",
-                status="ok" if n > 0 else "empty",
-                reason=None,
+                status=operator_day_status(n, build.failed_sources),
+                reason=operator_day_failure_reason(build.failed_sources),
                 row_count=n,
                 window_start=resolved_start,
                 window_end=resolved_end + timedelta(days=1),
             )
-    return {"refresh_id": refresh_id, "rows_promoted": n}
+    return {
+        "refresh_id": refresh_id,
+        "rows_promoted": n,
+        "failed_sources": dict(build.failed_sources),
+    }
 
 
 CURRENT_STATE_SUBSTRATE_SOURCES = (

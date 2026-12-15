@@ -192,8 +192,13 @@ def promote_personal_sources(
     # Targeted source selections do not build this cross-source product.
     if selection.sources is None:
         try:
-            from lynchpin.analysis.operator_daily import operator_daily_matrix
-            from lynchpin.substrate.personal import _lineage, promote_operator_day_rows
+            from lynchpin.analysis.operator_daily import (
+                build_operator_daily,
+                carry_failed_sources,
+                operator_day_failure_reason,
+                operator_day_status,
+            )
+            from lynchpin.substrate.personal import _lineage, load_operator_day_rows, promote_operator_day_rows
 
             operator_start = partition_window_start or window_start
             if not window_start <= operator_start < window_end:
@@ -204,11 +209,19 @@ def promote_personal_sources(
                 raise ValueError("bounded operator_day requires a verified predecessor; run explicit full bootstrap first")
             if predecessor is not None:
                 _lineage(conn, product="operator_day", refresh_id=predecessor)
-            operator_rows = [
-                r
-                for r in operator_daily_matrix(operator_start, window_end - timedelta(days=1), connection=conn)
-                if operator_start <= r.date < window_end
-            ]
+            build = build_operator_daily(operator_start, window_end - timedelta(days=1), connection=conn)
+            operator_rows = [r for r in build.rows if operator_start <= r.date < window_end]
+            if build.failed_sources:
+                # Keep the last published values for sources this build could not read.
+                carry_from = predecessor or _latest_product_refresh(conn, "operator_day", refresh_id)
+                if carry_from is not None:
+                    carry_failed_sources(
+                        operator_rows, build.failed_sources,
+                        load_operator_day_rows(
+                            conn, refresh_id=carry_from, start=operator_start,
+                            end=window_end - timedelta(days=1),
+                        ),
+                    )
             counts["operator_day"] = promote_operator_day_rows(
                 conn,
                 refresh_id=refresh_id,
@@ -223,7 +236,8 @@ def promote_personal_sources(
             logical_count = load_operator_day_window(conn, refresh_id=refresh_id)[2]
             record_source_status(
                 conn, refresh_id=refresh_id, source="operator_day",
-                status="ok" if logical_count else "empty", reason=None,
+                status=operator_day_status(logical_count, build.failed_sources),
+                reason=operator_day_failure_reason(build.failed_sources),
                 row_count=logical_count, window_start=operator_start,
                 window_end=window_end,
             )

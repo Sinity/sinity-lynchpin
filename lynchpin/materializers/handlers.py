@@ -105,11 +105,15 @@ _SOURCE_HANDLERS: dict[str, Materializer] = {
     "substack": materialize_substack,
 }
 
-_WINDOWED = frozenset(
-    name
-    for name, handler in _SOURCE_HANDLERS.items()
-    if name not in {"google_takeout", "title_metadata", "spotify", "reddit", "facebook_messenger", "communications", "raindrop", "browser_bookmarks", "arbtt", "health_coverage", "substack"}
+# Products materialized without a date window, and products that read only
+# other canonical products. The catalog derives its specs from these sets.
+WINDOWLESS_PRODUCTS = frozenset(
+    {"google_takeout", "title_metadata", "spotify", "reddit", "facebook_messenger", "communications", "raindrop", "browser_bookmarks", "arbtt", "health_coverage", "substack"}
 )
+CANONICAL_ONLY_PRODUCTS = frozenset(
+    {"activitywatch_event_index", "activitywatch_derived", "activity_content", "personal_daily_signals", "temporal_signals", "sleep_productivity"}
+)
+_WINDOWED = frozenset(name for name in _SOURCE_HANDLERS if name not in WINDOWLESS_PRODUCTS)
 _REFRESH_ID = frozenset({"activitywatch", "personal_daily_signals", "temporal_signals"})
 
 
@@ -146,7 +150,7 @@ def source_handler_definitions() -> dict[str, HandlerDefinition]:
         f"source:{name}": HandlerDefinition(
             identity=f"source:{name}",
             handler=run_source_handler,
-            raw_read_permission="owner-native" if name not in {"activitywatch_event_index", "activitywatch_derived", "activity_content", "personal_daily_signals", "temporal_signals", "sleep_productivity"} else "none",
+            raw_read_permission="none" if name in CANONICAL_ONLY_PRODUCTS else "owner-native",
             window_policy="bounded" if name in _WINDOWED else "unbounded",
         )
         for name in sorted(_SOURCE_HANDLERS)

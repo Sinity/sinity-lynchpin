@@ -139,7 +139,7 @@ def iter_comments(
                     parent_created = _parse_wykop_datetime(parent_created)
 
                 created_at = _parse_wykop_datetime(row["comment_created_at"])
-                if not _date_in_range(created_at.date(), start=start, end=end):
+                if not _date_in_range(logical_date(created_at), start=start, end=end):
                     continue
                 yield WykopComment(
                     kind="link_comment",
@@ -162,7 +162,7 @@ def iter_comments(
             for line in f:
                 row = json.loads(line)
                 created_at = _parse_wykop_datetime(row["comment_created_at"])
-                if not _date_in_range(created_at.date(), start=start, end=end):
+                if not _date_in_range(logical_date(created_at), start=start, end=end):
                     continue
                 yield WykopComment(
                     kind="entry_comment",
@@ -199,7 +199,7 @@ def iter_actions(
             if not created:
                 continue
             created_at = _parse_wykop_datetime(created)
-            if not _date_in_range(created_at.date(), start=start, end=end):
+            if not _date_in_range(logical_date(created_at), start=start, end=end):
                 continue
             yield WykopAction(
                 kind=action_type,

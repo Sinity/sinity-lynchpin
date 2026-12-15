@@ -664,8 +664,18 @@ def _coalesce_daily_signals(
         yield source, day, metric, value, dimensions_by_key[(source, day, metric, dimension_key)]
 
 
+# Level metrics (averages, ratios, percentages, scores) combine by mean when
+# two rows share a key; counts and durations combine by sum.
+_MEAN_METRICS = frozenset({"hrv_rmssd", "resting_heart_rate"})
+_MEAN_METRIC_SUFFIXES = ("_avg", "_pct", "_ratio", "_score")
+
+
 def _metric_uses_mean(metric: str) -> bool:
-    return metric in {"sleep_score", "avg_heart_rate", "hrv_rmssd"} or metric.startswith("avg_")
+    return (
+        metric in _MEAN_METRICS
+        or metric.startswith("avg_")
+        or metric.endswith(_MEAN_METRIC_SUFFIXES)
+    )
 
 
 # ── title/content metadata ───────────────────────────────────────────────────

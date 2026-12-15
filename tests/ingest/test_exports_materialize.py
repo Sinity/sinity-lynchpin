@@ -483,3 +483,22 @@ def test_export_carrier_preserves_surrogate_native_locator(tmp_path: Path) -> No
     row = {"source_locator": "fixture\udce1:message:0", "text": "neutral"}
     _write_ndjson(output, [row])
     assert json.loads(output.read_text(encoding="utf-8")) == row
+
+
+def test_spotify_basic_plays_repeating_extended_history_are_dropped() -> None:
+    from lynchpin.ingest.exports_materialize import _drop_basic_plays_repeating_extended
+
+    def row(end: str, track: str, ms: int, source: str) -> dict:
+        return {"end_time": end, "artist": "A", "track": track, "ms_played": ms, "source_file": source}
+
+    extended = "/x/Spotify Extended Streaming History/Streaming_History_Audio_2025.json"
+    basic = "/x/Spotify Account Data/StreamingHistory_music_0.json"
+    rows = {
+        1: row("2025-01-01T10:15:42+00:00", "T", 1000, extended),
+        2: row("2025-01-01T10:15:00+00:00", "T", 1000, basic),  # repeat of 1
+        3: row("2025-01-01T11:00:00+00:00", "U", 500, basic),  # unmatched, kept
+        4: row("2025-01-01T10:15:00+00:00", "T", 1000, basic + "x"),  # second basic copy, no extended left
+    }
+
+    assert _drop_basic_plays_repeating_extended(rows) == (1, 2)
+    assert sorted(rows) == [1, 3, 4]

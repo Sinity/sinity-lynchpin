@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .handlers import source_handler_definitions
+from .handlers import CANONICAL_ONLY_PRODUCTS, WINDOWLESS_PRODUCTS, source_handler_definitions
 from .specs import ArtifactRef, Dependency, ProductSpec, ResourceHints
 
 
@@ -21,12 +21,6 @@ _DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "sleep_productivity": ("activitywatch_derived",),
     "temporal_signals": ("activitywatch_derived",),
 }
-_CANONICAL_ONLY = frozenset(
-    {"activitywatch_event_index", "activitywatch_derived", "activity_content", "personal_daily_signals", "temporal_signals", "sleep_productivity"}
-)
-_WINDOWLESS = frozenset(
-    {"google_takeout", "title_metadata", "spotify", "reddit", "facebook_messenger", "communications", "raindrop", "browser_bookmarks", "arbtt", "health_coverage", "substack"}
-)
 # These handlers promote the shared DuckDB substrate as part of their normal
 # materialization.  A promotion has one writer lock, so letting both enter the
 # same execution wave turns an ordinary plan into a deterministic lock race.
@@ -34,8 +28,8 @@ _SUBSTRATE_PROMOTION_PRODUCTS = frozenset({"github_context"})
 
 
 def _spec(name: str) -> ProductSpec:
-    window_policy = "unbounded" if name in _WINDOWLESS else "bounded"
-    raw_permission = "none" if name in _CANONICAL_ONLY else "owner-native"
+    window_policy = "unbounded" if name in WINDOWLESS_PRODUCTS else "bounded"
+    raw_permission = "none" if name in CANONICAL_ONLY_PRODUCTS else "owner-native"
     reads = tuple(f"canonical-product:{dependency}" for dependency in _DEPENDENCIES.get(name, ()))
     if raw_permission != "none":
         reads = (*reads, f"owner-native:{name}")

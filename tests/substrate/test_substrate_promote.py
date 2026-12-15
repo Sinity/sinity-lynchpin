@@ -398,7 +398,7 @@ def test_substrate_promote_uses_derived_personal_products(
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("raw streams must not be read")),
     )
     monkeypatch.setattr(
-        "lynchpin.analysis.operator_daily.operator_daily_matrix",
+        "lynchpin.analysis.operator_daily.build_operator_daily",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("targeted promote must not build operator_day")),
     )
     ensure_calls = []

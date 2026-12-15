@@ -179,6 +179,15 @@ def test_promote_personal_sources_uses_preconverged_personal_products(monkeypatc
     assert counts["personal_daily_signal"] == 1
 
 
+def _as_build(matrix, failed=None):
+    from lynchpin.analysis.operator_daily import OperatorDailyBuild
+
+    def build(*args, **kwargs):
+        return OperatorDailyBuild(rows=list(matrix(*args, **kwargs)), failed_sources=dict(failed or {}))
+
+    return build
+
+
 def test_promote_personal_sources_translates_operator_day_window(monkeypatch) -> None:
     from lynchpin.analysis.active.substrate_promote_personal import promote_personal_sources
     from lynchpin.substrate.source_status import SourceSelection
@@ -201,7 +210,7 @@ def test_promote_personal_sources_translates_operator_day_window(monkeypatch) ->
         promoted_dates.extend(row.date for row in materialized)
         return len(materialized)
 
-    monkeypatch.setattr("lynchpin.analysis.operator_daily.operator_daily_matrix", fake_operator_daily_matrix)
+    monkeypatch.setattr("lynchpin.analysis.operator_daily.build_operator_daily", _as_build(fake_operator_daily_matrix))
     monkeypatch.setattr("lynchpin.substrate.personal.promote_operator_day_rows", fake_promote_operator_day_rows)
     monkeypatch.setattr(
         "lynchpin.substrate.readers_signals.load_operator_day_window",
@@ -312,7 +321,7 @@ def test_operator_day_incremental_promoter_reads_tail_and_retains_predecessor(mo
         calls.append((lower, upper))
         assert (lower, upper) == (start, date(2026, 10, 15))
         return [] if empty_tail else [OperatorDay(date=date(2026, 10, 12), git_commits=3, web_visits=6, spotify_hours=None, sources_present=frozenset({"git"}))]
-    monkeypatch.setattr("lynchpin.analysis.operator_daily.operator_daily_matrix", matrix)
+    monkeypatch.setattr("lynchpin.analysis.operator_daily.build_operator_daily", _as_build(matrix))
     only_operator = SimpleNamespace(sources=None, includes=lambda *sources: len(sources) > 1)
     with connect(tmp_path / "operator.duckdb") as conn:
         apply_schema(conn)
@@ -350,7 +359,7 @@ def test_operator_day_incremental_without_verified_base_never_bootstraps_history
     def forbidden(*args, **kwargs):
         calls.append(args)
         raise AssertionError("incremental request must not bootstrap global history")
-    monkeypatch.setattr("lynchpin.analysis.operator_daily.operator_daily_matrix", forbidden)
+    monkeypatch.setattr("lynchpin.analysis.operator_daily.build_operator_daily", forbidden)
     only_operator = SimpleNamespace(sources=None, includes=lambda *sources: len(sources) > 1)
     with connect(tmp_path / "empty.duckdb") as conn:
         apply_schema(conn)
@@ -367,10 +376,63 @@ def test_operator_day_invalid_replacement_refuses_before_matrix(monkeypatch, tmp
     from lynchpin.analysis.active.substrate_promote_personal import promote_personal_sources
     from lynchpin.substrate.connection import apply_schema, connect
     calls = []
-    monkeypatch.setattr("lynchpin.analysis.operator_daily.operator_daily_matrix", lambda *args, **kwargs: calls.append(args))
+    monkeypatch.setattr("lynchpin.analysis.operator_daily.build_operator_daily", lambda *args, **kwargs: calls.append(args))
     with connect(tmp_path / "invalid.duckdb") as conn:
         apply_schema(conn)
         promote_personal_sources(conn, refresh_id="invalid", window_start=date(2011, 1, 1), window_end=date(2026, 10, 16),
                                  partition_window_start=partition_start, counts={}, selection=SimpleNamespace(sources=None, includes=lambda *sources: len(sources) > 1))
         assert calls == []
         assert conn.execute("SELECT status FROM substrate_source_status WHERE source='operator_day'").fetchone() == ("error",)
+
+
+def test_operator_day_failed_source_is_degraded_and_keeps_predecessor_values(monkeypatch, tmp_path):
+    from lynchpin.analysis.active.substrate_promote_personal import promote_personal_sources
+    from lynchpin.analysis.operator_daily import OperatorDay
+    from lynchpin.substrate.connection import apply_schema, connect
+    from lynchpin.substrate.personal import load_operator_day_rows, promote_operator_day_rows
+
+    start, end = date(2026, 10, 8), date(2026, 10, 16)
+
+    def matrix(lower, upper, *, connection):
+        # Git succeeded; spotify raised, so its fields are at defaults and absent.
+        return [OperatorDay(date=date(2026, 10, 10), git_commits=4, sources_present=frozenset({"git"}))]
+
+    monkeypatch.setattr(
+        "lynchpin.analysis.operator_daily.build_operator_daily",
+        _as_build(matrix, failed={"spotify": "OSError: unreadable"}),
+    )
+    only_operator = SimpleNamespace(sources=None, includes=lambda *sources: len(sources) > 1)
+    with connect(tmp_path / "operator.duckdb") as conn:
+        apply_schema(conn)
+        promote_operator_day_rows(conn, refresh_id="base", rows=[
+            OperatorDay(date=date(2026, 10, 10), git_commits=1, spotify_hours=2.5,
+                        sources_present=frozenset({"git", "spotify"})),
+        ])
+        promote_personal_sources(conn, refresh_id="tail", window_start=date(2011, 1, 1), window_end=end,
+                                 partition_window_start=start, counts={}, selection=only_operator)
+        status, reason = conn.execute(
+            "SELECT status, reason FROM substrate_source_status WHERE refresh_id='tail' AND source='operator_day'"
+        ).fetchone()
+        assert status == "degraded"
+        assert "spotify" in reason
+        (row,) = load_operator_day_rows(conn, refresh_id="tail", start=date(2026, 10, 10), end=date(2026, 10, 10))
+        assert row["git_commits"] == 4
+        assert row["spotify_hours"] == 2.5
+        assert row["sources_present"] == ["git", "spotify"]
+
+
+def test_failed_fill_resets_partial_values_and_reports_source():
+    from lynchpin.analysis import operator_daily as od
+
+    day = date(2026, 6, 1)
+    ctx = od._FillContext(rows={day: od.OperatorDay(date=day)}, present={day: set()}, bounds={}, start=day, end=day)
+
+    def partial():
+        ctx.mark(day)
+        ctx.rows[day].git_commits = 7
+        raise RuntimeError("boom")
+
+    od._try_fill(ctx, "git", partial)
+    assert ctx.rows[day].git_commits == 0
+    assert ctx.present[day] == set()
+    assert "boom" in ctx.failed["git"]

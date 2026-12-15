@@ -19,7 +19,7 @@ from ..sources.spotify import iter_streams
 from ._manifest import atomic_write_ndjson, atomic_write_text, write_manifest
 
 
-SPOTIFY_STREAMS_SCHEMA_VERSION = 1
+SPOTIFY_STREAMS_SCHEMA_VERSION = 2
 REDDIT_CANONICAL_SCHEMA_VERSION = 2
 RAINDROP_BOOKMARKS_SCHEMA_VERSION = 3
 MESSENGER_CANONICAL_SCHEMA_VERSION = 2
@@ -77,6 +77,7 @@ def materialize_spotify() -> dict[str, Any]:
                 "source_file": stream.source_file,
             }
 
+    basic_matched, basic_unmatched = _drop_basic_plays_repeating_extended(rows)
     ordered = [rows[key] for key in sorted(rows)]
     _write_ndjson(out, ordered)
     source_files = sorted({Path(str(row["source_file"])) for row in ordered if row.get("source_file")})
@@ -87,7 +88,50 @@ def materialize_spotify() -> dict[str, Any]:
         product_path=out,
         source_files=source_files,
         schema_version=SPOTIFY_STREAMS_SCHEMA_VERSION,
+        extra={
+            "basic_plays_matched_extended": basic_matched,
+            "basic_plays_unmatched": basic_unmatched,
+        },
     )
+
+
+def _is_basic_spotify_file(source_file: str) -> bool:
+    # Basic account-data files are StreamingHistory*.json (minute precision);
+    # extended files are Streaming_History*.json (second precision).
+    return Path(source_file).name.startswith("StreamingHistory")
+
+
+def _drop_basic_plays_repeating_extended(rows: dict[Any, dict[str, Any]]) -> tuple[int, int]:
+    """Remove basic-history plays that repeat an extended-history play.
+
+    The basic files repeat the last year of the extended history at minute
+    precision. A basic play matches an extended one by (end minute, track,
+    ms_played); unmatched basic plays stay as their own plays. Returns
+    ``(matched, unmatched)`` basic play counts.
+    """
+    def identity(row: dict[str, Any]) -> tuple[str, str, int]:
+        end = datetime.fromisoformat(str(row["end_time"]))
+        if end.tzinfo is not None:
+            end = end.astimezone(timezone.utc)
+        return (end.strftime("%Y-%m-%dT%H:%M"), str(row["track"]), int(row["ms_played"]))
+
+    extended: dict[tuple[str, str, int], int] = {}
+    basic_keys = []
+    for key, row in rows.items():
+        if _is_basic_spotify_file(str(row.get("source_file") or "")):
+            basic_keys.append(key)
+        else:
+            ident = identity(row)
+            extended[ident] = extended.get(ident, 0) + 1
+    matched = 0
+    for key in basic_keys:
+        ident = identity(rows[key])
+        if extended.get(ident, 0) > 0:
+            # Each extended play absorbs at most one basic repetition.
+            extended[ident] -= 1
+            del rows[key]
+            matched += 1
+    return matched, len(basic_keys) - matched
 
 
 def materialize_reddit() -> dict[str, Any]:
