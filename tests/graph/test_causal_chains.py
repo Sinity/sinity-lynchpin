@@ -88,3 +88,29 @@ def test_error_burst_label_uses_measured_counts():
     assert len(matched) == 1 and "3 → 0" in matched[0].summary
     from lynchpin.graph.narrative import _chain_section
     assert "3 → 0" in _chain_section(matched[0]).title
+
+
+def test_other_project_commit_neither_joins_nor_breaks_a_chain():
+    """Anti-vacuity: without project partitioning the foreign commit would be
+    adjacent to the deep-work block and the demo commit would not be."""
+    t0 = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
+    nodes = [
+        _node(node_id="focus", kind="deep_work_block", start=t0),
+        _node(node_id="foreign", kind="commit", start=t0 + timedelta(minutes=5), project="other"),
+        _node(node_id="mine", kind="commit", start=t0 + timedelta(minutes=20)),
+    ]
+    chains = [c for c in detect_chains(nodes) if c.chain_type == "deep_work_delivery"]
+    assert [c.node_ids for c in chains] == [("focus", "mine")]
+    assert chains[0].project == "demo"
+    assert chains[0].payload["project"] == "demo"
+
+
+def test_all_supported_chains_are_returned_without_a_global_cap():
+    t0 = datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
+    nodes = []
+    for i in range(40):
+        start = t0 + timedelta(hours=i)
+        nodes.append(_node(node_id=f"f{i}", kind="deep_work_block", start=start))
+        nodes.append(_node(node_id=f"c{i}", kind="commit", start=start + timedelta(minutes=30)))
+    chains = [c for c in detect_chains(nodes) if c.chain_type == "deep_work_delivery"]
+    assert len(chains) == 40

@@ -6,17 +6,13 @@ from datetime import date, datetime, timedelta, timezone
 import json
 from typing import Any
 
-from lynchpin.analysis.projects.campaign_history import (
-    project_trajectory,
-    verification_regression,
-)
 from lynchpin.analysis.projects.owner_products import classify_task_scope
 from lynchpin.analysis.projects.context_projection import compact_context
 from lynchpin.core.serialization import jsonable
 from lynchpin.core.projects import canonical_project_name
 from lynchpin.graph.context_pack import project_graph_context
 from lynchpin.sources.beads import read_tasks
-from lynchpin.sources.campaign import read_batches, revision
+from lynchpin.sources.campaign import revision
 
 
 def _graph(project: str, start: date, end: date, refresh_id: str | None) -> Any:
@@ -120,20 +116,9 @@ def project_context(
                 {"coverage": "unavailable", "gaps": [str(error)]},
             )
         )
-    prefix = f"sinnix://projects/{project}/beads/"
-    requested_refs = (
-        [root if root.startswith(prefix) else prefix + root for root in roots]
-        if roots
-        else None
-    )
     task_ref = f"beads://projects/{project}/owner/read"
     try:
         tasks = classify_task_scope(read_tasks(project, roots=roots, at=at))
-        refs = (
-            ([row["ref"] for row in tasks["nodes"]] or requested_refs)
-            if roots
-            else None
-        )
         components.append(_component("tasks", "beads", tasks["source_ref"], tasks))
     except Exception as error:
         tasks = {
@@ -142,49 +127,7 @@ def project_context(
             "gaps": [str(error)],
             "source_ref": task_ref,
         }
-        refs = requested_refs
         components.append(_component("tasks", "beads", task_ref, tasks))
-    try:
-        runtime = read_batches(project)
-        if (
-            not isinstance(runtime, dict)
-            or not isinstance(runtime.get("rows"), list)
-            or any(not isinstance(row, dict) for row in runtime["rows"])
-            or (
-                runtime.get("revision") is not None
-                and not isinstance(runtime["revision"], str)
-            )
-        ):
-            raise ValueError("AgentCTL returned an invalid runtime snapshot")
-    except Exception as error:
-        runtime = {"rows": [], "coverage": "unavailable", "gaps": [str(error)]}
-    components.append(_component("runtime", "agentctl", f"agentctl://projects/{project}/batches", runtime))
-    for name, function in (
-        ("trajectory", project_trajectory),
-        ("verification", verification_regression),
-    ):
-        source_ref = f"agentctl://projects/{project}/batches"
-        try:
-            product = function(
-                project=project, bead_refs=refs, runtime_snapshot=runtime
-            )
-            product["revision"] = runtime.get("revision")
-            if runtime.get("coverage") == "unavailable":
-                product["coverage"] = "unavailable"
-            components.append(_component(name, "agentctl", source_ref, product))
-        except Exception as error:
-            components.append(
-                _component(
-                    name,
-                    "agentctl",
-                    source_ref,
-                    {
-                        "coverage": "unavailable",
-                        "revision": runtime.get("revision"),
-                        "gaps": [str(error)],
-                    },
-                )
-            )
     request = {
         "action": "project_context",
         "project": project,
@@ -212,7 +155,7 @@ def project_context(
         "total_budget_bytes": budget_bytes,
         "owner_ref": {"tool": "lynchpin_project", "arguments": request},
         "gaps": [
-            "Task and runtime revisions are independent owner observations; only graph evidence belongs to the selected refresh generation"
+            "Task revisions are independent owner observations; only graph evidence belongs to the selected refresh generation"
         ],
     }
     # The gateway persists the exact owner observation before budgeting its presentation.

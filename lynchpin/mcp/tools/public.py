@@ -713,7 +713,7 @@ def lynchpin_project(
     offset: int = 0,
     expected_publication_id: str | None = None,
 ) -> dict[str, Any]:
-    """Project router: repository products, campaign_evidence, campaign_progress, campaign_scope_delta, verification_regression, project_trajectory, project_context."""
+    """Project router: repository products, campaign_evidence, campaign_progress, campaign_scope_delta, project_context."""
     if invalid := _mark_route("lynchpin_project", action):
         return invalid
     if invalid := _require_view("lynchpin_project", action, view):
@@ -723,7 +723,7 @@ def lynchpin_project(
 
     if action in PROJECT_INPUTS:
         from lynchpin.analysis.projects.context import project_context
-        from lynchpin.analysis.projects.owner_products import campaign_product, history_product
+        from lynchpin.analysis.projects.owner_products import campaign_product
 
         values = locals()
         values["project"] = target
@@ -733,10 +733,8 @@ def lynchpin_project(
             arguments = model.model_validate({key: values[key] for key in model.model_fields}).model_dump()
             if action == "project_context":
                 data = project_context(**arguments)
-            elif action.startswith("campaign_"):
-                data = campaign_product(action=action, **arguments)
             else:
-                data = history_product(action=action, **arguments)
+                data = campaign_product(action=action, **arguments)
         except ValueError as error:
             return _error("invalid_argument", str(error))
         return _ok(data, **_current_meta(route=f"lynchpin.analysis.projects.{action}", source_mode="owner_snapshots"))

@@ -71,25 +71,9 @@ def compact_context(result: dict[str, Any], budget: int) -> dict[str, Any]:
                 item["readiness"] = row.get("readiness", readiness.get(row.get("id")) if isinstance(readiness, dict) else None)
                 selected.append(item)
             section("work", selected)
-        elif name == "runtime":
-            entry["binding_authority"] = "Retained AgentCTL records; bindings do not prove a live process"
-            bindings = []
-            for run in data.get("rows", []):
-                for worker in run.get("workers", []):
-                    bindings.append({
-                        "run_id": run["run_id"],
-                        **_fields(worker, ("id", "beads", "stage", "status", "task_id", "task_reference", "job_id", "job_launch_reference", "worktree")),
-                    })
-            section("bindings", bindings)
         elif name == "evidence":
             for key in ("claims", "salient_chains", "salient_anomalies", "caveats"):
                 section(key, data.get(key, []))
-        elif name == "trajectory":
-            entry["counts"] = data.get("counts", {})
-            section("days", [_fields(row, ("day", "attempts_observed", "published_batches_observed")) for row in reversed(data.get("rows", []))])
-        elif name == "verification":
-            entry["counts"] = data.get("counts", {})
-            section("changes", [_fields(row, ("bead_ref", "ac_ids", "command", "transitions")) for row in data.get("groups", [])])
 
     # Oversized mandatory provenance is an explicit unusable projection. Never
     # cut a revision/ref into an address that names a different observation.

@@ -9,10 +9,6 @@ from lynchpin.analysis.projects.campaign import (
     campaign_evidence,
     campaign_scope_delta,
 )
-from lynchpin.analysis.projects.campaign_history import (
-    project_trajectory,
-    verification_regression,
-)
 from lynchpin.sources.beads import read_tasks
 
 
@@ -83,36 +79,3 @@ def campaign_product(
         "baseline": before,
         "scope_delta": delta,
     }
-
-
-def history_product(
-    *,
-    action: str,
-    project: str,
-    roots: list[str] | None = None,
-    at: str | None = None,
-    refresh_id: str | None = None,
-) -> dict[str, Any]:
-    snapshot = classify_task_scope(read_tasks(project, roots=roots, at=at))
-    function = (
-        verification_regression
-        if action == "verification_regression"
-        else project_trajectory
-    )
-    # Absent task coverage must not hide independently retained runtime records.
-    refs = (
-        [row["ref"] for row in snapshot["nodes"]]
-        if roots and snapshot["nodes"]
-        else roots or None
-    )
-    if refs:
-        prefix = f"sinnix://projects/{project}/beads/"
-        refs = [ref if ref.startswith(prefix) else prefix + ref for ref in refs]
-    result = function(project=project, bead_refs=refs, refresh_id=refresh_id)
-    result["tasks"] = snapshot
-    result["sources"]["beads"] = {
-        key: snapshot.get(key)
-        for key in ("owner", "revision", "coverage", "gaps", "source_ref")
-    }
-    result["gaps"].extend(snapshot.get("gaps", []))
-    return result

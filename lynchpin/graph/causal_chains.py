@@ -1,8 +1,10 @@
 """Cross-source temporal evidence chain detection over evidence graph nodes.
 
 Scans the evidence timeline for temporal sequences. A relation names adjacent
-observations among the kinds in its template, within the template's gap bound.
-Other node kinds do not interrupt that sequence. These are temporal proximity
+observations of one project among the kinds in its template, within the
+template's gap bound. Other node kinds and other projects' observations do not
+interrupt or join that sequence; observations without a project form their
+own sequence. These are temporal proximity
 chains with type filtering, not causal inference.
 """
 
@@ -31,6 +33,7 @@ class CausalChain:
     summary: str
     payload: dict[str, Any]
     caveats: tuple[EvidenceCaveat, ...] = ()
+    project: str | None = None
 
 
 _CHAIN_TEMPLATES = (
@@ -83,7 +86,8 @@ def detect_chains(
     for template in _CHAIN_TEMPLATES:
         chains.extend(_match_template(timed_nodes, template, max_gap_minutes))
 
-    return tuple(sorted(chains, key=lambda c: -c.confidence)[:30])
+    # Every supported chain is returned; callers that present a few select them.
+    return tuple(sorted(chains, key=lambda c: (-c.confidence, c.date, c.id)))
 
 
 def _node_time(node: EvidenceNode) -> datetime | None:
@@ -110,14 +114,30 @@ def _match_template(
     global_max_gap: int | None,
 ) -> list[CausalChain]:
     seq = template["sequence"]
-    seq_len = len(seq)
     template_max_gap = template["max_gap_minutes"]
     max_gap = min(template_max_gap, global_max_gap) if global_max_gap is not None else template_max_gap
     chains: list[CausalChain] = []
 
     # Match adjacent observations of the required kinds. Other kinds do not
     # change the relation between the observations named by a chain.
-    relevant = [n for n in nodes if n.kind in seq]
+    by_project: dict[str | None, list[EvidenceNode]] = {}
+    for node in nodes:
+        if node.kind in seq:
+            by_project.setdefault(node.project, []).append(node)
+    for project, relevant in by_project.items():
+        chains.extend(_match_sequence(relevant, template, max_gap, project))
+    return chains
+
+
+def _match_sequence(
+    relevant: list[EvidenceNode],
+    template: dict,
+    max_gap: int,
+    project: str | None,
+) -> list[CausalChain]:
+    seq = template["sequence"]
+    seq_len = len(seq)
+    chains: list[CausalChain] = []
     for i in range(len(relevant) - seq_len + 1):
         window = relevant[i : i + seq_len]
         kinds = tuple(n.kind for n in window)
@@ -171,8 +191,10 @@ def _match_template(
                 "avg_gap_minutes": round(avg_gap, 1),
                 "base_confidence": round(base_confidence, 2),
                 "caveat_count": len(chain_caveats),
+                "project": project,
             },
             caveats=chain_caveats,
+            project=project,
         ))
     return chains
 

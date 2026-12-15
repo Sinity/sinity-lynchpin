@@ -52,8 +52,6 @@ PROJECT_INPUTS: dict[str, type[BaseModel]] = {
     "campaign_evidence": CampaignInput,
     "campaign_progress": CampaignInput,
     "campaign_scope_delta": ScopeInput,
-    "verification_regression": ProjectInput,
-    "project_trajectory": ProjectInput,
     "project_context": ContextInput,
 }
 

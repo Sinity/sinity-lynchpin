@@ -150,10 +150,9 @@ agentctl job start lynchpin converge
 ```
 
 The `check` operation runs lint, maintained type checks, and the default tests. `materialize_plan`
-previews the typed catalog; `materialize_node` runs one typed product node;
-`promote_node` atomically publishes a complete substrate generation after its
-product nodes; `promote_incremental` refreshes stale source tails and promotes
-the affected window; and `converge` runs the complete maintenance sequence.
+previews the typed catalog; `promote_incremental` refreshes stale source tails
+and promotes the affected window; and `converge` runs the complete maintenance
+sequence and is the only route that advances the published substrate.
 Read the descriptor for required operation arguments and current mappings.
 
 When changing a contract:

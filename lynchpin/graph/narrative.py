@@ -439,7 +439,7 @@ def _chain_section(chain) -> NarrativeSection:
         section_type="temporal_evidence_chain",
         title=f"Temporal Evidence Chain: {chain.summary}",
         date=chain.date,
-        project=None,
+        project=chain.project,
         moments=(),
         supporting_claims=(),
         summary=(

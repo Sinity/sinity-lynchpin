@@ -170,16 +170,6 @@ def setup_context(monkeypatch, *, huge=False):
     if huge:
         task["nodes"][0]["description"] = "large fixture " * 10000
     monkeypatch.setattr(context, "read_tasks", lambda *a, **kw: deepcopy(task))
-    monkeypatch.setattr(
-        context,
-        "read_batches",
-        lambda project: {
-            "rows": [],
-            "revision": "runtime-one",
-            "coverage": "unavailable",
-            "gaps": ["Owner offline"],
-        },
-    )
     return calls
 
 
@@ -194,7 +184,7 @@ def test_context_is_graph_pinned_and_owner_failure_is_independent(monkeypatch):
     assert rows["evidence"]["refresh_id"] == "graph-one"
     assert rows["tasks"]["status"] == "available"
     assert rows["tasks"]["refresh_id"] is None
-    assert rows["trajectory"]["status"] == "unavailable"
+    assert set(rows) == {"evidence", "tasks"}
     assert result["owner_ref"]["arguments"]["at"] == "task-one"
 
 
@@ -203,17 +193,12 @@ def test_context_is_graph_pinned_and_owner_failure_is_independent(monkeypatch):
     [
         ("read_tasks", {"tasks"}),
         ("classify_task_scope", {"tasks"}),
-        ("read_batches", {"runtime", "trajectory", "verification"}),
-        ("project_trajectory", {"trajectory"}),
-        ("verification_regression", {"verification"}),
     ],
 )
 def test_context_isolates_owner_and_product_exceptions(
     monkeypatch, failure, unavailable
 ):
     setup_context(monkeypatch)
-    from tests.analysis.test_campaign_evidence import runtime
-    monkeypatch.setattr(context, "read_batches", lambda project: runtime())
 
     def fail(*args, **kwargs):
         raise RuntimeError("Synthetic owner failure")
@@ -247,21 +232,6 @@ def test_malformed_beads_owner_keeps_graph_context(monkeypatch):
     assert result["components"][0]["status"] == "available"
     assert result["components"][1]["status"] == "unavailable"
     assert result["components"][0]["data"]["refresh_id"] == "graph-one"
-
-
-def test_unserializable_product_cannot_erase_healthy_components(monkeypatch):
-    setup_context(monkeypatch)
-    monkeypatch.setattr(
-        context, "project_trajectory", lambda **kw: {"unexpected": object()}
-    )
-    result = context.project_context(
-        project="demo", start="2026-01-01", end="2026-01-14"
-    )
-    components = {row["name"]: row for row in result["components"]}
-    assert components["evidence"]["status"] == "available"
-    assert components["tasks"]["status"] == "available"
-    assert components["trajectory"]["status"] == "unavailable"
-    json.dumps(result)
 
 
 def test_oversized_component_keeps_exact_owner_payload_and_coverage(monkeypatch):
@@ -355,8 +325,6 @@ def test_graph_context_excludes_other_project_evidence():
         "campaign_evidence",
         "campaign_progress",
         "campaign_scope_delta",
-        "verification_regression",
-        "project_trajectory",
         "project_context",
     ],
 )
@@ -388,8 +356,6 @@ def test_invalid_owner_bounds_rejected_before_source_access():
         ("campaign_evidence", "campaign"),
         ("campaign_progress", "campaign"),
         ("campaign_scope_delta", "campaign"),
-        ("verification_regression", "history"),
-        ("project_trajectory", "history"),
         ("project_context", "context"),
     ],
 )
@@ -400,11 +366,6 @@ def test_project_owner_actions_dispatch_validated_inputs(
         owner_products,
         "campaign_product",
         lambda **kw: {"owner_route": "campaign", "arguments": kw},
-    )
-    monkeypatch.setattr(
-        owner_products,
-        "history_product",
-        lambda **kw: {"owner_route": "history", "arguments": kw},
     )
     monkeypatch.setattr(
         context,
@@ -423,10 +384,8 @@ def test_project_owner_actions_dispatch_validated_inputs(
     assert result["data"]["arguments"]["roots"] == ["demo-1"]
 
 
-def test_compact_orientation_keeps_bindings_work_and_independent_gaps(monkeypatch):
+def test_compact_orientation_keeps_work_and_independent_gaps(monkeypatch):
     setup_context(monkeypatch, huge=True)
-    from tests.analysis.test_campaign_evidence import runtime
-    monkeypatch.setattr(context, "read_batches", lambda project: runtime())
     result = context.project_context(project="demo", start="2026-01-01", end="2026-01-14", budget_bytes=8192)
     projection = result["presentation"]
     assert len(json.dumps(projection, ensure_ascii=False, separators=(",", ":")).encode()) <= 8192
@@ -435,9 +394,6 @@ def test_compact_orientation_keeps_bindings_work_and_independent_gaps(monkeypatc
     work = components["tasks"]["sections"]["work"]
     assert work["items"][0]["ref"] == REF
     assert "description" not in work["items"][0]
-    bindings = components["runtime"]["sections"]["bindings"]
-    assert bindings["items"][0]["task_reference"] == "attempt-1"
-    assert "do not prove a live process" in components["runtime"]["binding_authority"]
     for row in projection["components"]:
         assert row["payload_revision"] == next(c for c in result["components"] if c["name"] == row["name"])["payload_revision"]
         for section in row["sections"].values():
@@ -460,8 +416,6 @@ def test_compact_rows_are_budgeted_without_rewriting_coverage(monkeypatch):
     assert work["omitted_count"] == 300 - len(work["items"])
     assert components["tasks"]["coverage"]["complete"]
     assert work["items"][0]["title_truncated"]
-    assert components["runtime"]["status"] == "unavailable"
-    assert "Owner offline" in components["runtime"]["gaps"]
     assert len(result["components"][1]["data"]["nodes"]) == 300
 
 
