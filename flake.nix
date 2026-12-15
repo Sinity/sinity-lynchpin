@@ -20,15 +20,6 @@
           inherit system;
           config.allowUnfree = true;
         };
-        # arbtt-dump reads retained ARBTT captures. nixpkgs marks its pcre-light
-        # dependency broken; the build below proves it still compiles here.
-        #
-        # recheck: when nixpkgs unmarks pcre-light.
-        arbtt = pkgs.haskell.lib.compose.justStaticExecutables (
-          pkgs.haskellPackages.arbtt.override {
-            pcre-light = pkgs.haskell.lib.compose.markUnbroken pkgs.haskellPackages.pcre-light;
-          }
-        );
         # Package Python deps not in nixpkgs
         pythonPackagesBaseOverlay = final: prev: {
           cachew = prev.buildPythonPackage rec {
@@ -147,7 +138,6 @@
             py-spy
             ruff
             tokei
-            arbtt
           ])
           ++ (with pkgs; [
             gnumake

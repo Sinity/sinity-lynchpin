@@ -16,6 +16,7 @@ from typing import Any, Iterator
 
 from ..core.classify import resolve_project
 from ..core.config import get_config
+from ..core.errors import SourceUnavailableError
 from ..core.io import latest_mtime_iso
 from ..sources.arbtt import ArbttFocusEvent, arbtt_events_path, arbtt_manifest_path
 from ._manifest import atomic_write_ndjson, write_manifest
@@ -72,10 +73,13 @@ def _iter_events(root: Path) -> Iterator[ArbttFocusEvent]:
 def _dump_capture(path: Path) -> Iterator[ArbttFocusEvent]:
     binary = shutil.which("arbtt-dump")
     if not binary:
-        return
+        # A missing reader must not publish an empty product over retained history.
+        raise SourceUnavailableError("arbtt", path=str(path), reason="arbtt-dump is not installed")
     proc = subprocess.run([binary, "--logfile", str(path)], text=True, capture_output=True, check=False)
     if proc.returncode != 0:
-        return
+        raise SourceUnavailableError(
+            "arbtt", path=str(path), reason=f"arbtt-dump exited {proc.returncode}: {proc.stderr.strip()[:200]}"
+        )
     current_stamp: datetime | None = None
     for line in proc.stdout.splitlines():
         header = _HEADER_RE.match(line)
