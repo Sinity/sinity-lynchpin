@@ -14,10 +14,12 @@ lint:
 typecheck:
     mypy
 
+# The full default suite runs in parallel, one worker per test module, and
+# reports the slowest tests.
 check:
     just lint
     just typecheck
-    just test
+    just test -n 8 --dist loadfile --durations=25
 
 # --- Analysis -----------------------------------------------------------------------
 

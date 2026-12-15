@@ -138,6 +138,8 @@
             tree-sitter-python
             tree-sitter-rust
             pytest
+            pytest-timeout
+            pytest-xdist
           ]
         );
 

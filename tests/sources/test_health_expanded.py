@@ -2,6 +2,8 @@
 
 from datetime import date
 
+import pytest
+
 from lynchpin.sources.health import (
     heart_rate_measurements,
     spo2_measurements,
@@ -32,6 +34,7 @@ from lynchpin.sources.health import (
 )
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_heart_rate_returns_list():
     result = heart_rate_measurements()
     assert isinstance(result, list)
@@ -40,6 +43,7 @@ def test_heart_rate_returns_list():
     assert result[0].heart_rate > 0
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_heart_rate_date_filter():
     result = heart_rate_measurements(start=date(2022, 9, 1), end=date(2022, 9, 30))
     assert isinstance(result, list)
@@ -48,6 +52,7 @@ def test_heart_rate_date_filter():
         assert date(2022, 9, 1) <= m.timestamp.date() <= date(2022, 9, 30)
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_spo2_returns_list():
     result = spo2_measurements()
     assert isinstance(result, list)
@@ -56,6 +61,7 @@ def test_spo2_returns_list():
     assert 50 <= result[0].spo2 <= 100
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_weight_returns_list():
     result = weight_measurements()
     assert isinstance(result, list)
@@ -64,6 +70,7 @@ def test_weight_returns_list():
     assert result[0].weight_kg > 0
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_skin_temperature_returns_list():
     result = skin_temperature()
     assert isinstance(result, list)
@@ -72,6 +79,7 @@ def test_skin_temperature_returns_list():
     assert 20 < result[0].temperature < 45
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_floors_climbed_returns_list():
     result = floors_climbed()
     assert isinstance(result, list)
@@ -80,6 +88,7 @@ def test_floors_climbed_returns_list():
     assert result[0].floors > 0
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_mood_entries_returns_list():
     result = mood_entries()
     assert isinstance(result, list)
@@ -87,6 +96,7 @@ def test_mood_entries_returns_list():
     assert isinstance(result[0], MoodEntry)
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_snoring_records_returns_list():
     result = snoring_records()
     assert isinstance(result, list)
@@ -94,6 +104,7 @@ def test_snoring_records_returns_list():
     assert isinstance(result[0], SnoringRecord)
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_respiratory_rate_returns_list():
     result = respiratory_rate()
     assert isinstance(result, list)
@@ -143,6 +154,7 @@ def test_ecg_measurements_loader(monkeypatch):
     assert result[0].sample_frequency == 500
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_hrv_has_fields():
     result = hrv_measurements()
     assert isinstance(result, list)
@@ -153,6 +165,7 @@ def test_hrv_has_fields():
     assert m.rmssd_avg is not None
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_daily_stress_aggregates():
     result = daily_stress(start=date(2022, 9, 1), end=date(2022, 9, 30))
     assert isinstance(result, list)
@@ -164,6 +177,7 @@ def test_daily_stress_aggregates():
         assert s.min_score <= s.avg_score <= s.max_score
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_daily_heart_rate_aggregates():
     result = daily_heart_rate(start=date(2022, 9, 1), end=date(2022, 9, 30))
     assert isinstance(result, list)
@@ -175,6 +189,7 @@ def test_daily_heart_rate_aggregates():
         assert h.resting_hr <= h.avg_hr
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_daily_health_summary():
     result = daily_health_summary(start=date(2025, 6, 1), end=date(2025, 6, 30))
     assert isinstance(result, list)
@@ -186,6 +201,7 @@ def test_daily_health_summary():
         assert hasattr(s, "heart_rate_avg")
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_daily_health_summary_has_diverse_fields():
     """Verify that across a wide range, at least some fields are populated."""
     result = daily_health_summary(start=date(2022, 9, 1), end=date(2023, 12, 31))

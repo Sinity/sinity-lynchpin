@@ -33,7 +33,7 @@ print(json.dumps({"cli": roots, "api": str(below.DEFAULT_STABILITY_ROOT)}))
 '''
     result = subprocess.run([sys.executable, "-c", code, str(explicit)],
                             cwd=Path(__file__).resolve().parents[2], env=environment,
-                            text=True, capture_output=True, timeout=30, check=False)
+                            text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["api"] == str(machine / "stability-lab")

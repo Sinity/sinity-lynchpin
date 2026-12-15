@@ -9,10 +9,13 @@ Tests invariants that must hold for any valid input:
 
 from pathlib import Path
 
+import pytest
+
 
 
 # ── SMS CSV parsing ──────────────────────────────────────────────────────────
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_sms_parser_all_fields_populated():
     """Every SMS message must have non-None date, address, body."""
     from lynchpin.sources.sms import iter_messages
@@ -35,6 +38,7 @@ def test_sms_missing_root_returns_empty():
     assert msgs == []
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_sms_daily_activity_consistent():
     """Daily totals should sum to total messages."""
     from datetime import date
@@ -51,6 +55,7 @@ def test_sms_daily_activity_consistent():
 
 # ── SVN XML parsing ─────────────────────────────────────────────────────────
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_svn_all_commits_have_required_fields():
     """Every SVN commit must have revision, date, author, message."""
     from lynchpin.sources.svn import iter_commits
@@ -67,6 +72,7 @@ def test_svn_all_commits_have_required_fields():
     assert count >= 10  # should have at least 10 michab commits
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_svn_filtered_by_nonexistent_author_returns_empty():
     """Filtering by a nonexistent author returns empty."""
     from lynchpin.sources.svn import iter_commits
@@ -75,6 +81,7 @@ def test_svn_filtered_by_nonexistent_author_returns_empty():
     assert commits == []
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_svn_daily_activity_sums_to_total():
     """Daily totals should match individual commit counts."""
     from datetime import date
@@ -87,6 +94,7 @@ def test_svn_daily_activity_sums_to_total():
 
 # ── Samsung binning CSV ─────────────────────────────────────────────────────
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_stress_bins_have_valid_scores():
     """Stress scores must be in [0, 100] range and have valid timestamps."""
     from lynchpin.sources.samsung_binning import iter_stress_bins
@@ -102,6 +110,7 @@ def test_stress_bins_have_valid_scores():
     assert count >= 100
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_hrv_bins_have_valid_ranges():
     """HRV SDNN/RMSSD must be positive and windows must be well-formed."""
     from lynchpin.sources.samsung_binning import iter_hrv_bins
@@ -117,6 +126,7 @@ def test_hrv_bins_have_valid_ranges():
     assert count >= 10
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_hr_bins_have_positive_rates():
     """Heart rate values must be positive and reasonable."""
     from lynchpin.sources.samsung_binning import iter_hr_bins
@@ -132,6 +142,7 @@ def test_hr_bins_have_positive_rates():
 
 # ── Outlook PST mbox parsing ────────────────────────────────────────────────
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_outlook_emails_have_dates():
     """Every Outlook email must have a parsed date and subject."""
     from lynchpin.sources.outlook import iter_emails
@@ -145,6 +156,7 @@ def test_outlook_emails_have_dates():
     assert count >= 100  # 306 emails total
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_outlook_daily_activity_consistent():
     """Daily email totals should sum to total."""
     from datetime import date
@@ -161,6 +173,7 @@ def test_outlook_daily_activity_consistent():
 
 # ── Wykop JSONL parsing ─────────────────────────────────────────────────────
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_wykop_comments_have_required_fields():
     """Every Wykop comment must have date, content, and valid rating."""
     from lynchpin.sources.wykop import iter_comments
@@ -177,6 +190,7 @@ def test_wykop_comments_have_required_fields():
     assert count >= 100
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_wykop_strip_quotes_idempotent():
     """Stripping quotes twice gives the same result."""
     from lynchpin.sources.wykop import iter_comments
@@ -189,6 +203,7 @@ def test_wykop_strip_quotes_idempotent():
         break  # just test one
 
 
+@pytest.mark.slow  # reads the operator's live dataset
 def test_wykop_daily_sums_to_total():
     """Daily comment totals should match total comments."""
     from lynchpin.sources.wykop import daily_activity, iter_comments

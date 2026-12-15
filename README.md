@@ -169,6 +169,12 @@ Run the tests:
 pytest -q
 ```
 
+The default suite uses synthetic inputs and pins `TZ=Europe/Warsaw`. Its
+temporary directory must be on Btrfs: candidate generations and indexed tails
+are copy-on-write clones and refuse other filesystems. Tests marked `slow`
+read live operator data and run only with `pytest -m slow`. Each test fails
+after 120 seconds; `just check` runs the suite on 8 workers.
+
 Materialize all locally available products and promote a time window:
 
 ```bash
