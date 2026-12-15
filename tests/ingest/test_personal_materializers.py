@@ -481,6 +481,7 @@ def test_materialize_spotify_daily_merges_requested_window(monkeypatch, tmp_path
                 "covered_dates": ["2026-05-01", "2026-05-02", "2026-05-03"],
                 "first_date": "2026-05-01",
                 "last_date": "2026-05-03",
+                "schema_version": SPOTIFY_DAILY_SCHEMA_VERSION,
             }
         )
         + "\n",
