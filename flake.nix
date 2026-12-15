@@ -2,7 +2,6 @@
   description = "Local-first evidence and analysis platform for personal data exports and activity captures";
 
   inputs = {
-    # One unstable package set, shared with the Sinnix system that deploys it.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
   };
@@ -83,7 +82,23 @@
           };
         };
 
-        pythonPackagesPatchedOverlay = pythonPackagesBaseOverlay;
+        pythonPackagesPatchedOverlay =
+          final: prev:
+          let
+            hmmlearn = prev.hmmlearn.overridePythonAttrs (_old: {
+              # hmmlearn's current tests promote NumPy 2.5 deprecations to
+              # errors across the matrix. Keep the runtime package while
+              # upstream updates those assertions.
+              #
+              # recheck: when hmmlearn refreshes its NumPy 2.5 test suite.
+              doCheck = false;
+            });
+
+          in
+          (pythonPackagesBaseOverlay final prev)
+          // {
+            inherit hmmlearn;
+          };
 
         # Development and deployment share Python and dependency corrections.
         python = pkgs.python314.override {
