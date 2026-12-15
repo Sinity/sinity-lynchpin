@@ -2,11 +2,8 @@
   description = "Local-first evidence and analysis platform for personal data exports and activity captures";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
-    # The separately pinned unstable set supplies Repomix, Python 3.14,
-    # and the DuckDB CLI matching the Python runtime.
-    # General workstation tools continue to use the stable package set.
-    nixpkgsRepomix.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # One unstable package set, shared with the Sinnix system that deploys it.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -14,7 +11,6 @@
     {
       self,
       nixpkgs,
-      nixpkgsRepomix,
       flake-utils,
     }:
     flake-utils.lib.eachDefaultSystem (
@@ -24,7 +20,15 @@
           inherit system;
           config.allowUnfree = true;
         };
-        repomixPkgs = import nixpkgsRepomix { inherit system; };
+        # arbtt-dump reads retained ARBTT captures. nixpkgs marks its pcre-light
+        # dependency broken; the build below proves it still compiles here.
+        #
+        # recheck: when nixpkgs unmarks pcre-light.
+        arbtt = pkgs.haskell.lib.compose.justStaticExecutables (
+          pkgs.haskellPackages.arbtt.override {
+            pcre-light = pkgs.haskell.lib.compose.markUnbroken pkgs.haskellPackages.pcre-light;
+          }
+        );
         # Package Python deps not in nixpkgs
         pythonPackagesBaseOverlay = final: prev: {
           cachew = prev.buildPythonPackage rec {
@@ -88,26 +92,10 @@
           };
         };
 
-        pythonPackagesPatchedOverlay =
-          final: prev:
-          let
-            hmmlearn = prev.hmmlearn.overridePythonAttrs (_old: {
-              # hmmlearn's current tests promote NumPy 2.5 deprecations to
-              # errors across the matrix. Keep the runtime package while
-              # upstream updates those assertions.
-              #
-              # recheck: when hmmlearn refreshes its NumPy 2.5 test suite.
-              doCheck = false;
-            });
-
-          in
-          (pythonPackagesBaseOverlay final prev)
-          // {
-            inherit hmmlearn;
-          };
+        pythonPackagesPatchedOverlay = pythonPackagesBaseOverlay;
 
         # Development and deployment share Python and dependency corrections.
-        python = repomixPkgs.python314.override {
+        python = pkgs.python314.override {
           packageOverrides = pythonPackagesPatchedOverlay;
         };
 
@@ -146,20 +134,20 @@
         defaultDevPackages =
           (with pkgs; [
             pythonEnv
-            repomixPkgs.duckdb
+            pkgs.duckdb
             sqlite
             git
             gh
             jq
             yq
-            repomixPkgs.repomix
+            pkgs.repomix
             ripgrep
             fd
             just
             py-spy
             ruff
             tokei
-            haskellPackages.arbtt
+            arbtt
           ])
           ++ (with pkgs; [
             gnumake
@@ -174,9 +162,6 @@
         ];
         baseShellHook = profileName: ''
           export LYNCHPIN_DEV_PROFILE="${profileName}"
-          export NIX_CONFIG="max-jobs = ''${LYNCHPIN_NIX_MAX_JOBS:-2}
-          cores = ''${LYNCHPIN_NIX_CORES:-4}
-          fallback = true"
           export PYTHONUSERBASE=$PWD/.pyuser
           export LYNCHPIN_REPO_ROOT="''${LYNCHPIN_REPO_ROOT:-$PWD}"
           export PYTHONPATH=$PWD
