@@ -1404,3 +1404,24 @@ def test_daily_manifest_invalidates_when_optional_input_appears(tmp_path):
     absent.write_text("{}\n")
     assert not _manifest_inputs_current(manifest, ())
 
+
+
+def test_spotify_daily_with_an_older_schema_rebuilds_fully(monkeypatch, tmp_path):
+    import json
+    from datetime import date
+
+    output = tmp_path / "daily.ndjson"
+    output.write_text("", encoding="utf-8")
+    output.with_suffix(".manifest.json").write_text(json.dumps({"schema_version": 0}), encoding="utf-8")
+    calls = []
+
+    def iter_streams(*, start=None, end=None):
+        calls.append((start, end))
+        return iter(())
+
+    monkeypatch.setattr("lynchpin.sources.spotify.iter_streams", iter_streams)
+    monkeypatch.setattr("lynchpin.ingest.personal_signals_materialize.spotify_daily_input_files", lambda: ())
+
+    materialize_spotify_daily(output=output, start=date(2026, 1, 1), end=date(2026, 1, 8))
+
+    assert calls == [(None, None)]

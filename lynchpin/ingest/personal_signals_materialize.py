@@ -32,7 +32,7 @@ from ._manifest import (
 
 SignalRow = tuple[str, date, str, float, dict[str, Any]]
 PERSONAL_DAILY_SIGNALS_SCHEMA_VERSION = 3
-SPOTIFY_DAILY_SCHEMA_VERSION = 1
+SPOTIFY_DAILY_SCHEMA_VERSION = 2
 
 
 @input_snapshot()
@@ -205,6 +205,15 @@ def materialize_spotify_daily(
         raise MaterializationError("personal_signals_materialize", reason="Spotify daily materialization requires both start and end")
     if start is not None and end is not None and end <= start:
         raise MaterializationError("personal_signals_materialize", reason="Spotify daily materialization end must be after start")
+    existing = output.with_suffix(".manifest.json")
+    if start is not None and existing.exists():
+        try:
+            previous_schema = json.loads(existing.read_text(encoding="utf-8")).get("schema_version")
+        except (OSError, ValueError):
+            previous_schema = None
+        if previous_schema != SPOTIFY_DAILY_SCHEMA_VERSION:
+            # Rows under an older contract cannot be kept beside a bounded tail.
+            start = end = None
     input_files = spotify_daily_input_files()
     by_day: dict[date, list[Any]] = defaultdict(list)
     for stream in iter_streams(start=start, end=end):
