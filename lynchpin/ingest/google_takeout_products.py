@@ -11,7 +11,7 @@ import sys
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -22,7 +22,7 @@ from .google_takeout_materialize import google_takeout_input_files, google_takeo
 from ..sources.google_takeout import TakeoutMember, discover_takeout_archives, iter_member_bytes
 from ._manifest import atomic_text_writer, write_manifest
 
-GOOGLE_TAKEOUT_PRODUCTS_SCHEMA_VERSION = 1
+GOOGLE_TAKEOUT_PRODUCTS_SCHEMA_VERSION = 2
 
 _STRUCTURED_PRODUCTS = {
     "Contacts",
@@ -245,19 +245,29 @@ def _parse_keep_json(member: TakeoutMember, raw: bytes) -> dict[str, Any] | None
 
 def _parse_my_activity(member: TakeoutMember, raw: bytes) -> Iterator[dict[str, Any]]:
     service = _activity_service(member.path)
-    for card in _activity_cards(raw):
+    for index, card in enumerate(_activity_cards(raw)):
         texts = _html_texts(card)[:8]
         if len(texts) < 2:
             continue
         timestamp = _activity_timestamp(texts)
+        instant = _activity_timestamp_iso(timestamp)
         title = texts[1] if texts[0] == service and len(texts) > 1 else texts[0]
         rendered = " | ".join(texts)
+        # An entry is identified by its instant, not the time text: each export
+        # renders the same moment in the zone of its own export day. Titles are
+        # restated by Google, so a linked URL is preferred over the title.
+        key = _activity_link(card) or title
+        identity = (
+            ("my_activity", service, instant, key)
+            if instant is not None
+            else ("my_activity", service, None, key, member.path, index)
+        )
         yield {
-            "id": _stable_id("my_activity", service, timestamp, title, member.path),
+            "id": _stable_id(*identity),
             "source_archive": str(member.archive),
             "source_member": member.path,
             "service": service,
-            "timestamp": _activity_timestamp_iso(timestamp),
+            "timestamp": instant,
             "timestamp_text": timestamp,
             "title": title,
             "text": rendered[:500],
@@ -333,10 +343,16 @@ def _parse_play_store(member: TakeoutMember, raw: bytes) -> Iterator[dict[str, A
     for index, item in enumerate(payload):
         if not isinstance(item, dict):
             continue
-        body = item.get("orderHistory") if isinstance(item.get("orderHistory"), dict) else item
-        if not isinstance(body, dict):
-            continue
-        created = _string(body.get("creationTime") or body.get("firstInstallationTime") or body.get("lastUpdateTime"))
+        wrapper, body = _play_store_body(item)
+        time_field = _PLAY_STORE_TIME_FIELDS.get(wrapper) if wrapper else None
+        if time_field is not None:
+            created = _string(body.get(time_field))
+            if created is None:
+                raise ValueError(
+                    f"Play Store item without {time_field} in {member.path} (wrapper {wrapper!r}, index {index})"
+                )
+        else:
+            created = _string(body.get("creationTime") or body.get("firstInstallationTime") or body.get("lastUpdateTime"))
         title = _play_title(body)
         yield {
             "id": _stable_id("play_store", category, body.get("orderId") or title, created, index),
@@ -349,6 +365,23 @@ def _parse_play_store(member: TakeoutMember, raw: bytes) -> Iterator[dict[str, A
             "total_price": _string(body.get("totalPrice")),
             "document_type": _play_document_type(body),
         }
+
+
+# Each Play Store file wraps its items in one key with its own time field.
+_PLAY_STORE_TIME_FIELDS = {
+    "orderHistory": "creationTime",
+    "install": "firstInstallationTime",
+    "purchaseHistory": "purchaseTime",
+    "libraryDoc": "acquisitionTime",
+}
+
+
+def _play_store_body(item: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    if len(item) == 1:
+        (key, value), = item.items()
+        if isinstance(value, dict):
+            return key, value
+    return None, item
 
 
 def _parse_tasks(member: TakeoutMember, raw: bytes) -> Iterator[dict[str, Any]]:
@@ -569,23 +602,52 @@ def _activity_service(path: str) -> str:
     return parts[2] if len(parts) > 3 else "unknown"
 
 
+# Zone labels My Activity writes; each export uses the zone of its export day.
+_ACTIVITY_ZONE_OFFSETS = {"UTC": 0, "GMT": 0, "CET": 1, "CEST": 2}
+_ACTIVITY_TIME_RE = re.compile(
+    r"\b([A-Z][a-z]+ \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} [AP]M) ([A-Z][A-Za-z0-9+:-]*)\b"
+)
+
+
+def _normalize_activity_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value.replace("\xa0", " ").replace("\u202f", " ")).strip()
+
+
 def _activity_timestamp(texts: list[str]) -> str | None:
     for text in texts:
-        if re.search(r"\b\d{4},\s+\d{1,2}:\d{2}:\d{2}\s+[AP]M\s+UTC\b", text):
+        if _ACTIVITY_TIME_RE.search(_normalize_activity_text(text)):
             return text
     return None
 
 
 def _activity_timestamp_iso(value: str | None) -> str | None:
+    """Return the UTC instant of a My Activity time cell.
+
+    An unknown zone label fails the ingest instead of producing an untimed row.
+    """
     if not value:
         return None
-    normalized = re.sub(r"\s+", " ", value.replace("\xa0", " ")).strip()
-    for fmt in ("%b %d, %Y, %I:%M:%S %p UTC", "%B %d, %Y, %I:%M:%S %p UTC"):
+    normalized = _normalize_activity_text(value)
+    match = _ACTIVITY_TIME_RE.search(normalized)
+    if match is None:
+        return None
+    local, label = match.group(1), match.group(2)
+    offset = _ACTIVITY_ZONE_OFFSETS.get(label)
+    if offset is None:
+        raise ValueError(f"unknown My Activity time zone label {label!r} in {normalized!r}")
+    for fmt in ("%b %d, %Y, %I:%M:%S %p", "%B %d, %Y, %I:%M:%S %p"):
         try:
-            return datetime.strptime(normalized, fmt).replace(tzinfo=timezone.utc).isoformat()
+            parsed = datetime.strptime(local, fmt)
         except ValueError:
             continue
-    return None
+        zone = timezone(timedelta(hours=offset))
+        return parsed.replace(tzinfo=zone).astimezone(timezone.utc).isoformat()
+    raise ValueError(f"unparsed My Activity time {normalized!r}")
+
+
+def _activity_link(card: str) -> str | None:
+    match = re.search(r'<a\s[^>]*href="([^"]+)"', card)
+    return match.group(1).replace("&amp;", "&") if match else None
 
 
 def _archive_date(path: Path) -> str | None:

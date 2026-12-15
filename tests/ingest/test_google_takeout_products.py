@@ -184,3 +184,74 @@ def test_iter_daily_activity_uses_single_windowed_materialization(monkeypatch):
 
     assert calls == [("google_takeout", (date(2026, 5, 5), date(2026, 5, 6)))]
     assert rows[0].event_count == 1
+
+
+def _member(path: str):
+    from pathlib import Path
+
+    from lynchpin.sources.google_takeout import TakeoutMember
+
+    return TakeoutMember(archive=Path("takeout.tgz"), path=path, product=path.split("/")[1], size_bytes=0)
+
+
+def test_my_activity_parses_zone_labels_to_instants():
+    from lynchpin.ingest import google_takeout_products as products
+
+    assert products._activity_timestamp_iso("Jan 1, 2026, 1:00:00 PM UTC") == "2026-01-01T13:00:00+00:00"
+    assert products._activity_timestamp_iso("Dec 5, 2025, 1:00:00 PM CET") == "2025-12-05T12:00:00+00:00"
+    assert products._activity_timestamp_iso("Jun 5, 2025, 1:00:00 PM CEST") == "2025-06-05T11:00:00+00:00"
+
+
+def test_my_activity_unknown_zone_label_fails_loudly():
+    import pytest
+
+    from lynchpin.ingest import google_takeout_products as products
+
+    with pytest.raises(ValueError, match="'PST'"):
+        products._activity_timestamp_iso("Jan 1, 2026, 1:00:00 PM PST")
+
+
+def test_my_activity_repeated_titles_stay_separate_and_exports_converge():
+    from lynchpin.ingest import google_takeout_products as products
+
+    def card(when: str) -> str:
+        return (
+            '<div class="outer-cell"><div>Search</div><div>Searched for '
+            '<a href="https://example.test/q">example</a></div>'
+            f"<div>{when}</div></div>"
+        )
+
+    december = (card("Jun 5, 2025, 1:00:00 PM CET") + card("Jun 5, 2025, 2:00:00 PM CET")).encode()
+    august = card("Jun 5, 2025, 2:00:00 PM CEST").encode()
+    first = list(products._parse_my_activity(_member("Takeout/My Activity/Search/MyActivity.html"), december))
+    second = list(products._parse_my_activity(_member("Takeout/My Activity/Search/MyActivity.html"), august))
+
+    # Anti-vacuity: the same title at two instants must give two rows.
+    assert len({row["id"] for row in first}) == 2
+    assert all(row["timestamp"] for row in first)
+    # The same moment rendered in another export's zone is the same entry.
+    assert second[0]["timestamp"] == "2025-06-05T12:00:00+00:00"
+    assert second[0]["id"] == first[0]["id"]
+
+
+def test_play_store_unwraps_each_file_and_reads_its_time():
+    import json
+
+    import pytest
+
+    from lynchpin.ingest import google_takeout_products as products
+
+    cases = {
+        "Installs": {"install": {"doc": {"title": "App"}, "firstInstallationTime": "2024-01-02T00:00:00Z"}},
+        "Purchase History": {"purchaseHistory": {"doc": {"title": "App"}, "purchaseTime": "2024-02-03T00:00:00Z"}},
+        "Library": {"libraryDoc": {"doc": {"title": "App"}, "acquisitionTime": "2024-03-04T00:00:00Z"}},
+    }
+    for name, item in cases.items():
+        rows = list(products._parse_play_store(_member(f"Takeout/Google Play Store/{name}.json"), json.dumps([item]).encode()))
+        assert rows[0]["created_at"] is not None, name
+
+    with pytest.raises(ValueError, match="purchaseHistory"):
+        list(products._parse_play_store(
+            _member("Takeout/Google Play Store/Purchase History.json"),
+            json.dumps([{"purchaseHistory": {"doc": {"title": "App"}}}]).encode(),
+        ))
