@@ -393,6 +393,22 @@ def test_materialize_spotify_daily_product(monkeypatch, tmp_path):
     assert rows[0].top_artists == ("A",)
 
 
+def test_unbounded_spotify_daily_covers_days_without_plays(monkeypatch, tmp_path):
+    streams = [
+        SimpleNamespace(end_time=datetime(2026, 5, d, 12, tzinfo=timezone.utc), artist="A", track="T", ms_played=60_000)
+        for d in (1, 4)
+    ]
+    monkeypatch.setattr("lynchpin.sources.spotify.iter_streams", lambda **_kw: iter(streams))
+    monkeypatch.setattr(
+        "lynchpin.ingest.personal_signals_materialize.spotify_daily_input_files", lambda: (),
+    )
+
+    manifest = materialize_spotify_daily(output=tmp_path / "daily.ndjson")
+
+    assert manifest["row_count"] == 2
+    assert manifest["covered_dates"] == ["2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04"]
+
+
 def test_materialize_spotify_daily_merges_requested_window(monkeypatch, tmp_path):
     streams = [
         SimpleNamespace(

@@ -248,7 +248,12 @@ def materialize_spotify_daily(
         )
     else:
         rows = window_rows
-        covered_dates = tuple(sorted(by_day))
+        # Every logical day between the first and last play was computed; a day
+        # without plays is a measured zero, not missing coverage.
+        covered_dates = tuple(
+            min(by_day) + timedelta(days=offset)
+            for offset in range((max(by_day) - min(by_day)).days + 1)
+        ) if by_day else ()
     rows.sort(key=lambda row: str(row["date"]))
 
     output.parent.mkdir(parents=True, exist_ok=True)
