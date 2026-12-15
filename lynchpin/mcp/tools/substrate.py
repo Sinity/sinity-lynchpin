@@ -7,6 +7,7 @@ cause ``issubclass('str', Context)`` → TypeError.
 """
 
 from dataclasses import asdict
+from datetime import date
 from typing import Any
 
 from lynchpin.substrate.integrity import (
@@ -143,6 +144,10 @@ def _serving_source_status(conn: Any, refresh_id: str | None) -> list[dict[str, 
 # ---------------------------------------------------------------------------
 
 
+# Placeholder an entity query reads in place of its raw table.
+ENTITY_RELATION = "__lynchpin_entity_relation__"
+
+
 def query_substrate(
     sql: str,
     parameters: list[Any] | None = None,
@@ -150,8 +155,15 @@ def query_substrate(
     expected_refresh_id: str | None = None,
     expected_publication_id: str | None = None,
     detail: bool = False,
+    entity_table: str | None = None,
+    entity_window: tuple[date | None, date | None] = (None, None),
 ) -> dict[str, Any]:
     """Execute a read-only SELECT against the lynchpin substrate.
+
+    With ``entity_table``, ``sql`` reads ``ENTITY_RELATION`` instead of a raw
+    table; it is bound under the serving lock to that table's resolved
+    product (see :func:`lynchpin.substrate.snapshots.serving_relation`), and
+    ``serving.entity_refresh_id`` names the product refresh it resolved.
 
     Allowed: SELECT statements and CTEs (WITH … SELECT).
     Rejected: multiple statements and all statements other than SELECT,
@@ -229,8 +241,24 @@ def query_substrate(
             else "canonical"
         )
         status_rows = _serving_source_status(conn, refresh_id)
-        tables = _query_tables(conn, sql)
-        grain = raw_table_grain(conn, tables or set())
+        entity_refresh_id = None
+        if entity_table is not None:
+            from lynchpin.substrate.snapshots import serving_relation
+
+            relation, relation_params, entity_refresh_id = serving_relation(
+                conn, entity_table, caller="query_entity",
+                start=entity_window[0], end=entity_window[1],
+            )
+            sql = sql.replace(ENTITY_RELATION, relation, 1)
+            params = [*relation_params, *params]
+            tables = {entity_table}
+            grain = {entity_table: {
+                "history": "resolved",
+                "note": "one logical row per key from the serving product refresh",
+            }}
+        else:
+            tables = _query_tables(conn, sql)
+            grain = raw_table_grain(conn, tables or set())
         freshness["serving_source_status_refresh_id"] = refresh_id
         freshness.update(_compact_source_status(status_rows, tables))
         if detail:
@@ -274,7 +302,8 @@ def query_substrate(
         "row_count": len(rows),
         "truncated": truncated,
         "serving": {"kind": serving_kind, "refresh_id": refresh_id,
-                    "publication_id": serving.publication_id},
+                    "publication_id": serving.publication_id,
+                    **({"entity_refresh_id": entity_refresh_id} if entity_table is not None else {})},
         "grain": grain,
         "freshness": freshness,
     }

@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from tests.mcp.conftest import setup_substrate
@@ -869,3 +870,28 @@ def test_health_coverage_filters_source_before_limiting(
     assert result["data"]["truncated"] is truncated
     if source is not None:
         assert any("source-independent" in c for c in result["data"]["caveats"])
+
+
+def test_lynchpin_query_dsl_entity_returns_one_copy_per_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = setup_substrate(tmp_path, monkeypatch)
+    with duckdb.connect(str(db_path)) as conn:
+        for refresh_id, recorded in (("old", "2026-01-01 00:00:00+00"), ("new", "2026-01-02 00:00:00+00")):
+            conn.execute(
+                "INSERT INTO commit_fact (sha, repo, authored_at, refresh_id) VALUES ('a', 'r', '2026-01-02', ?)",
+                [refresh_id],
+            )
+            conn.execute(
+                "INSERT INTO substrate_source_status (refresh_id, source, status, recorded_at) "
+                "VALUES (?, 'commits', 'ok', ?)",
+                [refresh_id, recorded],
+            )
+    from lynchpin.mcp.tools.public import lynchpin_query
+
+    result = lynchpin_query({"entity": "commits", "select": ["sha", "refresh_id"]})
+
+    assert result["ok"] is True, result
+    assert result["data"]["rows"] == [["a", "new"]]
+    assert result["data"]["serving"]["entity_refresh_id"] == "new"
+    assert result["data"]["grain"]["commit_fact"]["history"] == "resolved"

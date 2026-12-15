@@ -536,3 +536,68 @@ def raw_table_grain(conn: Any, tables: set[str]) -> dict[str, dict[str, str]]:
                 "note": "rows from every retained refresh_id; filter refresh_id for one promotion",
             }
     return grain
+
+
+# Logical keys of graph-backed relations served through the graph overlay.
+_GRAPH_RELATION_KEYS: dict[str, tuple[tuple[str, ...], str | None]] = {
+    "evidence_node": (("id",), "date"),
+    "evidence_edge": (("source_id", "target_id", "relation"), None),
+    "analysis_claim": (("claim_id",), "date"),
+    "project_day_correlation": (("project", "date"), "date"),
+}
+
+# Natural keys of lineage-partitioned products resolved through their lineage.
+_PRODUCT_RELATION_KEYS: dict[str, tuple[str, ...]] = {
+    "personal_daily_signal": ("source", "date", "metric", "dimension_key"),
+}
+
+
+def serving_relation(
+    conn: Any,
+    table: str,
+    *,
+    caller: str,
+    start: date | None = None,
+    end: date | None = None,
+) -> tuple[str, list[Any], str | None]:
+    """Return ``(relation_sql, params, refresh_id)`` serving one coherent product.
+
+    Raw tables retain every promotion, so selecting from them directly repeats
+    each logical row once per retained refresh. Snapshot tables are filtered
+    to the serving refresh; lineage-partitioned and graph-overlay tables are
+    resolved at that refresh through their typed readers' rules. With no
+    qualifying refresh the relation is empty and ``refresh_id`` is ``None``.
+    """
+    if not _IDENTIFIER_RE.fullmatch(table):
+        raise ValueError(f"invalid substrate table identifier: {table!r}")
+    columns = tuple(str(row[0]) for row in conn.execute(f"DESCRIBE {table}").fetchall())
+    if "refresh_id" not in columns:
+        return table, [], None
+    refresh_id = best_materialized_refresh_id(conn, table, caller=caller, start=start, end=end)
+    if refresh_id is None:
+        return f"(SELECT * FROM {table} WHERE FALSE)", [], None
+    if table in _GRAPH_RELATION_KEYS:
+        from lynchpin.substrate.graph import _logical_graph_relation
+
+        keys, cutoff = _GRAPH_RELATION_KEYS[table]
+        relation, params = _logical_graph_relation(
+            conn, refresh_id=refresh_id, table=table, columns=columns,
+            key_columns=keys, cutoff_column=cutoff,
+        )
+        return relation, params, refresh_id
+    if table in _PRODUCT_RELATION_KEYS:
+        from lynchpin.substrate.personal import resolved_product_relation
+
+        product = LINEAGE_PARTITION_TABLES[table].removeprefix("substrate_product_lineage:")
+        relation, params = resolved_product_relation(
+            conn, product=product, refresh_id=refresh_id, table=table,
+            columns=columns, key_columns=_PRODUCT_RELATION_KEYS[table],
+        )
+        return relation, params, refresh_id
+    if table.startswith("machine_") and table in LINEAGE_PARTITION_TABLES:
+        from lynchpin.substrate.machine_lineage import machine_relation
+
+        return machine_relation(conn, table, refresh_id), [], refresh_id
+    if table in LINEAGE_PARTITION_TABLES:
+        raise ValueError(f"{table} has no resolved entity reader")
+    return f"(SELECT * FROM {table} WHERE refresh_id = ?)", [refresh_id], refresh_id

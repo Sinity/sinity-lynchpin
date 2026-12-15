@@ -119,6 +119,58 @@ def _resolved_rows(
     return [chosen[natural_key] for natural_key in sorted(chosen, key=repr)]
 
 
+def resolved_product_relation(
+    conn: "duckdb.DuckDBPyConnection", *, product: str, refresh_id: str,
+    table: str, columns: tuple[str, ...], key_columns: tuple[str, ...],
+) -> tuple[str, list[Any]]:
+    """Return a SQL relation holding the product resolved at ``refresh_id``.
+
+    Applies the same rules as :func:`_resolved_rows` inside DuckDB: newer
+    partitions replace their recorded date ranges in older ones, the newest
+    copy of a natural key wins, and a tombstoned key is absent. Tombstones
+    are matched against ``key_columns`` joined with U+001F, the encoding the
+    single-column and composite tombstone writers use. Identifiers are
+    code-owned names, not user input.
+    """
+    date_column = _PRODUCT_DATE_COLUMN.get(product, "date")
+    selected = ", ".join(columns)
+    natural_key = (
+        key_columns[0] if len(key_columns) == 1
+        else "concat_ws(chr(31), " + ", ".join(f"CAST({col} AS VARCHAR)" for col in key_columns) + ")"
+    )
+    parts: list[str] = []
+    params: list[Any] = []
+    for rank, (partition, replaced) in enumerate(_lineage(conn, product=product, refresh_id=refresh_id)):
+        clauses = ["refresh_id = ?"]
+        params.append(partition)
+        if date_column is not None:
+            for start, end in replaced:
+                if end is None:
+                    clauses.append(f"{date_column} < ?")
+                    params.append(start)
+                else:
+                    clauses.append(f"NOT ({date_column} >= ? AND {date_column} < ?)")
+                    params.extend((start, end))
+        parts.append(
+            f"SELECT {selected}, CAST({natural_key} AS VARCHAR) AS _natural_key, {rank} AS _lineage_rank "
+            f"FROM {table} WHERE {' AND '.join(clauses)}"
+        )
+        parts.append(
+            "SELECT " + ", ".join(f"NULL AS {col}" for col in columns)
+            + f", natural_key AS _natural_key, {rank} AS _lineage_rank "
+            "FROM substrate_product_tombstone WHERE product = ? AND refresh_id = ?"
+        )
+        params.extend((product, partition))
+    union = " UNION ALL BY NAME ".join(f"({part})" for part in parts)
+    # A tombstone row outranks older copies of its key and then drops out.
+    relation = (
+        f"(SELECT {selected} FROM (SELECT * FROM ({union}) AS _product_rows "
+        "QUALIFY ROW_NUMBER() OVER (PARTITION BY _natural_key ORDER BY _lineage_rank, "
+        "refresh_id IS NULL) = 1) AS _resolved WHERE refresh_id IS NOT NULL)"
+    )
+    return relation, params
+
+
 def _commit_product(
     conn: "duckdb.DuckDBPyConnection", *, product: str, table: str,
     columns: tuple[str, ...], refresh_id: str, rows: list[tuple[Any, ...]],

@@ -7,7 +7,7 @@ introspects annotations at decoration time.
 import re
 import inspect
 from contextvars import ContextVar
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from mcp.types import ToolAnnotations
@@ -304,6 +304,8 @@ def _query_sql(
     expected_refresh_id: str | None = None,
     expected_publication_id: str | None = None,
     detail: bool = False,
+    entity_table: str | None = None,
+    entity_window: tuple[date | None, date | None] = (None, None),
 ) -> dict[str, Any]:
     from lynchpin.mcp.tools.substrate import query_substrate
 
@@ -314,6 +316,8 @@ def _query_sql(
         expected_refresh_id=expected_refresh_id,
         expected_publication_id=expected_publication_id,
         detail=detail,
+        entity_table=entity_table,
+        entity_window=entity_window,
     )
 
 
@@ -351,7 +355,12 @@ def _query_dsl(spec: dict[str, Any]) -> dict[str, Any]:
         select_sql = "*"
     else:
         select_sql = ", ".join(_quote_ident(str(col)) for col in selected)
-    sql = f"SELECT {select_sql} FROM {_quote_ident(table)}"
+    from lynchpin.mcp.tools.substrate import ENTITY_RELATION
+
+    _quote_ident(table)
+    # The DSL reads one coherent product: the relation is bound to the serving
+    # refresh's resolved rows, never to every retained promotion's copy.
+    sql = f"SELECT {select_sql} FROM {ENTITY_RELATION} AS entity"
     params: list[Any] = []
     clauses: list[str] = []
     where = spec.get("where", {})
@@ -375,6 +384,15 @@ def _query_dsl(spec: dict[str, Any]) -> dict[str, Any]:
         params.append(time_spec["end"])
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
+    window: tuple[date | None, date | None] = (None, None)
+    if column == "date":
+        try:
+            window = (
+                date.fromisoformat(str(time_spec["start"])) if time_spec.get("start") is not None else None,
+                date.fromisoformat(str(time_spec["end"])) + timedelta(days=1) if time_spec.get("end") is not None else None,
+            )
+        except ValueError:
+            return _error("invalid_time", "date bounds must be ISO dates")
     order_by = spec.get("order_by")
     if order_by is not None:
         if isinstance(order_by, str):
@@ -403,6 +421,8 @@ def _query_dsl(spec: dict[str, Any]) -> dict[str, Any]:
         max_rows=page_size,
         expected_refresh_id=spec.get("expected_refresh_id"),
         expected_publication_id=spec.get("expected_publication_id"),
+        entity_table=table,
+        entity_window=window,
     )
     result["next_offset"] = (
         offset + result["row_count"]
