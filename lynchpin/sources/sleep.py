@@ -180,11 +180,15 @@ class SleepArchitecture:
     first_rem_min: Optional[float] = None  # minutes from sleep onset to first REM
 
 
-_PROCESSED = Path("/realm/health/processed")
+def processed_root() -> Path:
+    """Processed health series under the configured health root."""
+    from ..core.config import get_config
+
+    return get_config().health_root / "processed"
 
 
 def _load_jsonl(filename: str) -> Iterator[dict[str, object]]:
-    yield from read_jsonl_with(_PROCESSED / filename, lambda p: p, source_name=filename)
+    yield from read_jsonl_with(processed_root() / filename, lambda p: p, source_name=filename)
 
 
 def _in_range(d: date, start: Optional[date], end: Optional[date]) -> bool:

@@ -10,8 +10,8 @@ from lynchpin.sources import outlook
 
 
 def test_outlook_csv_remains_usable_without_reading_pst(monkeypatch, tmp_path) -> None:
-    root = tmp_path / "mailbox with spaces"
-    root.mkdir()
+    root = outlook.outlook_root()
+    root.mkdir(parents=True)
     (root / "inbox_backup.pst").write_bytes(b"synthetic placeholder, not a PST")
     with (root / "inbox.CSV").open("w", encoding="cp1250", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["Temat", "Treść", "Od: (imię/nazwisko)", "Od: (adres)"])
@@ -24,7 +24,6 @@ def test_outlook_csv_remains_usable_without_reading_pst(monkeypatch, tmp_path) -
                 "Od: (adres)": "sender@example.test",
             }
         )
-    monkeypatch.setattr(outlook, "PST_ROOT", root)
 
     rows = list(outlook.iter_emails())
 
@@ -35,10 +34,9 @@ def test_outlook_csv_remains_usable_without_reading_pst(monkeypatch, tmp_path) -
 
 
 def test_outlook_pst_access_reports_unsupported_capability(monkeypatch, tmp_path) -> None:
-    root = tmp_path / "mailbox with spaces"
-    root.mkdir()
+    root = outlook.outlook_root()
+    root.mkdir(parents=True)
     (root / "inbox_backup.pst").write_bytes(b"synthetic placeholder, not a PST")
-    monkeypatch.setattr(outlook, "PST_ROOT", root)
 
     with pytest.raises(SourceUnavailableError, match="PST extraction is unsupported") as caught:
         outlook.iter_pst_emails()

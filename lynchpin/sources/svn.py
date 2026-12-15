@@ -24,7 +24,11 @@ from ..core.coverage import CoverageBounds
 from ..core.errors import SourceUnavailableError
 from ..core.primitives import logical_date
 
-SVN_DATA_ROOT = Path("/realm/archive/code-history/tortoisesvn/historical/jbr_tar")
+def svn_root() -> Path:
+    """The archived TortoiseSVN logs under the data root."""
+    from ..core.config import get_config
+
+    return get_config().data_root / "archive/code-history/tortoisesvn/historical/jbr_tar"
 
 @dataclass(frozen=True)
 class SVNPathChange:
@@ -105,7 +109,7 @@ def iter_commits(
         matching the XML source order).
     """
     seen_revisions: set[int] = set()
-    log_root = SVN_DATA_ROOT if root is None else Path(root)
+    log_root = svn_root() if root is None else Path(root)
     log_paths = sorted(log_root.rglob("svn.log"))
     start_day = _day_key(start)
     end_day = _day_key(end)
@@ -228,7 +232,7 @@ def daily_activity(
 
 
 def coverage_bounds() -> CoverageBounds | None:
-    if not SVN_DATA_ROOT.exists():
+    if not svn_root().exists():
         return None
     try:
         first_dt, last_dt = date_range()

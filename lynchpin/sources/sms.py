@@ -1,6 +1,6 @@
 """SMS source — Samsung GDPR text message export.
 
-Data: /realm/account/samsung/extracted/2026-03-30/
+Data: the SMS folder of the Samsung Cloud export under the accounts root.
       samsungcloud_gk000066110887_20260329_access/SMS/
 
 The Samsung SMS export format wraps each message in a CSV row whose VALUE
@@ -25,10 +25,11 @@ from ..core.coverage import CoverageBounds
 from ..core.errors import SourceUnavailableError
 from ..core.primitives import logical_date
 
-SMS_ROOT = Path(
-    "/realm/account/samsung/extracted/2026-03-30/"
-    "samsungcloud_gk000066110887_20260329_access/SMS"
-)
+def sms_root() -> Path:
+    """The SMS folder of the newest Samsung Cloud export under the accounts root."""
+    from .samsung_binning import samsung_cloud_folder
+
+    return samsung_cloud_folder("SMS")
 
 # type values from Samsung SMS schema
 _TYPE_LABELS = {"1": "received", "2": "sent", "3": "draft"}
@@ -88,7 +89,7 @@ class SMSDayActivity:
 
 def _parse_sms_csv(root: Optional[Path] = None) -> Iterator[dict[str, object]]:
     """Parse the Samsung SMS CSV format, yielding raw message dicts."""
-    base = root or SMS_ROOT
+    base = root or sms_root()
     if not base.exists():
         return
 
@@ -222,7 +223,7 @@ def daily_activity(
 
 
 def coverage_bounds() -> CoverageBounds | None:
-    if not SMS_ROOT.exists():
+    if not sms_root().exists():
         return None
     try:
         first_dt, last_dt = date_range()

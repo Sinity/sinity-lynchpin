@@ -593,27 +593,31 @@ def _graph_source_revisions(cfg: LynchpinConfig) -> list[dict[str, Any]]:
         )
 
     try:
-        from .sources.sms import SMS_ROOT
+        from .sources.sms import sms_root
+
+        root = sms_root()
 
         rows.append(
             _graph_file_revision(
                 "sms",
-                roots=(SMS_ROOT,),
-                files=SMS_ROOT.glob("SMS_*.csv"),
+                roots=(root,),
+                files=root.glob("SMS_*.csv"),
             )
         )
     except Exception as exc:  # noqa: BLE001 - fingerprint must remain total
         rows.append({"name": "sms", "status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"})
 
     try:
-        from .sources.outlook import PST_ROOT
+        from .sources.outlook import outlook_root
+
+        root = outlook_root()
 
         rows.append(
             _graph_file_revision(
                 "outlook",
                 files=(
                     path
-                    for path in PST_ROOT.rglob("*")
+                    for path in root.rglob("*")
                     if path.is_file() and path.suffix.lower() == ".csv"
                 ),
             )
@@ -622,13 +626,15 @@ def _graph_source_revisions(cfg: LynchpinConfig) -> list[dict[str, Any]]:
         rows.append({"name": "outlook", "status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"})
 
     try:
-        from .sources.svn import SVN_DATA_ROOT
+        from .sources.svn import svn_root
+
+        root = svn_root()
 
         rows.append(
             _graph_file_revision(
                 "svn",
-                roots=(SVN_DATA_ROOT,),
-                files=SVN_DATA_ROOT.rglob("svn.log"),
+                roots=(root,),
+                files=root.rglob("svn.log"),
             )
         )
     except Exception as exc:  # noqa: BLE001 - fingerprint must remain total

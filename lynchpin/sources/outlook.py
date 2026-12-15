@@ -29,7 +29,11 @@ from typing import Iterator, Optional
 
 from ..core.errors import SourceUnavailableError
 
-PST_ROOT = Path("/realm/account/outlook/historical/jbr/raw")
+def outlook_root() -> Path:
+    """The historical Outlook export under the accounts root."""
+    from ..core.config import get_config
+
+    return get_config().accounts_root / "outlook/historical/jbr/raw"
 
 
 def _load_operator_identity() -> tuple[str, str]:
@@ -118,7 +122,7 @@ def iter_pst_emails() -> Iterator[OutlookEmail]:
     """Report that direct PST access is unsupported by this source API."""
     raise SourceUnavailableError(
         "outlook_pst",
-        path=str(PST_ROOT),
+        path=str(outlook_root()),
         reason="PST extraction is unsupported; use the Outlook CSV export route",
     )
 
@@ -135,7 +139,7 @@ def _iter_csv_emails() -> Iterator[OutlookEmail]:
     rather than assigned fabricated timestamps.
     """
     for csv_name, folder_label in (("inbox.CSV", "inbox"), ("sent.CSV", "sent")):
-        path = PST_ROOT / csv_name
+        path = outlook_root() / csv_name
         if not path.exists():
             continue
         with path.open(encoding="cp1250", newline="") as handle:
@@ -209,7 +213,7 @@ def daily_activity(
 
 
 def coverage_bounds() -> CoverageBounds | None:
-    if not PST_ROOT.exists():
+    if not outlook_root().exists():
         return None
     try:
         first_dt, last_dt = date_range()

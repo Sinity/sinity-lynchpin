@@ -400,12 +400,16 @@ def nap_sessions(*, start: Optional[date] = None, end: Optional[date] = None) ->
 
 # ── Internal helpers (previously health_reader.py) ──────────────────────────
 
-_PROCESSED = Path("/realm/health/processed")
+def processed_root() -> Path:
+    """Processed health series under the configured health root."""
+    from ..core.config import get_config
+
+    return get_config().health_root / "processed"
 
 
 def load_jsonl(filename: str) -> Iterator[dict[str, Any]]:
     """Public, patchable entry point for loading a processed-health JSONL file."""
-    path = _PROCESSED / filename
+    path = processed_root() / filename
     if read_input_path(path) == path:
         path = path.resolve()
     yield from read_jsonl_with(path, lambda p: p, source_name=filename)

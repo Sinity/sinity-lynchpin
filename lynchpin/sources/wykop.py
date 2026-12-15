@@ -1,7 +1,7 @@
 """Wykop social platform source — operator's comments, votes, and entries.
 
 Wykop is a Polish link-aggregation / social-news platform (similar to
-Reddit/Digg). The operator's export lives at /realm/account/wykop/raw/Sinity/.
+Reddit/Digg). The operator's export lives under the configured Wykop root, one folder per account.
 
 Key signals:
   - links_commented: 11,534 operator comments on shared links (18 MB)
@@ -35,7 +35,12 @@ from typing import Iterator, Optional
 from ..core.errors import SourceUnavailableError
 from ..core.input_snapshot import read_input_path
 
-WYKOP_ROOT = Path("/realm/account/wykop/raw/Sinity")
+def wykop_root() -> Path:
+    """The operator's account folder in the Wykop export."""
+    from ..core.config import get_config
+
+    cfg = get_config()
+    return cfg.wykop_root / cfg.wykop_username
 
 
 @dataclass(frozen=True)
@@ -121,7 +126,7 @@ def iter_comments(
 
     Yields in file order (roughly reverse-chronological within each file).
     """
-    base = root or WYKOP_ROOT
+    base = root or wykop_root()
 
     # links_commented — the main source
     links_path = read_input_path(base / "wykop_links_commented.jsonl")
@@ -185,7 +190,7 @@ def iter_actions(
     end: date | None = None,
 ) -> Iterator[WykopAction]:
     """Iterate operator actions (votes/saves)."""
-    base = root or WYKOP_ROOT
+    base = root or wykop_root()
     actions_path = read_input_path(base / "wykop_actions.jsonl")
     if not actions_path.exists():
         return
@@ -300,7 +305,7 @@ def daily_input_files(*, root: Path) -> tuple[Path, ...]:
 
 
 def _comment_files(root: Optional[Path] = None) -> tuple[Path, ...]:
-    base = root or WYKOP_ROOT
+    base = root or wykop_root()
     return (
         base / "wykop_links_commented.jsonl",
         base / "wykop_entry_comments.jsonl",
@@ -309,7 +314,7 @@ def _comment_files(root: Optional[Path] = None) -> tuple[Path, ...]:
 
 def date_range(root: Optional[Path] = None) -> tuple[datetime, datetime]:
     """Oldest and newest comment dates."""
-    base = root or WYKOP_ROOT
+    base = root or wykop_root()
     return _date_range_cached(str(base), _comment_files_signature(base))
 
 

@@ -387,21 +387,19 @@ def test_warm_read_is_a_noop_after_the_first_durable_check(monkeypatch) -> None:
 
 
 def test_graph_fingerprint_tracks_direct_source_file_revisions(monkeypatch, tmp_path: Path) -> None:
-    from lynchpin.sources import outlook, sms
 
-    sms_root = tmp_path / "SMS"
-    sms_root.mkdir()
+    accounts = materialization.get_config().accounts_root
+    sms_root = accounts / "samsung/extracted/2026-01-01/samsungcloud_synthetic_access/SMS"
+    sms_root.mkdir(parents=True)
     source_file = sms_root / "SMS_export.csv"
     source_file.write_text("initial", encoding="utf-8")
-    monkeypatch.setattr(sms, "SMS_ROOT", sms_root)
 
-    outlook_root = tmp_path / "outlook exports"
-    outlook_root.mkdir()
+    outlook_root = accounts / "outlook/historical/jbr/raw"
+    outlook_root.mkdir(parents=True)
     outlook_csv = outlook_root / "inbox.CSV"
     outlook_pst = outlook_root / "inbox_backup.pst"
     outlook_csv.write_text("initial", encoding="utf-8")
     outlook_pst.write_text("ignored", encoding="utf-8")
-    monkeypatch.setattr(outlook, "PST_ROOT", outlook_root)
 
     cfg = materialization.get_config()
     first = {

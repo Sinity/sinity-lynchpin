@@ -125,7 +125,7 @@ def test_legacy_preimages_and_sleep_companions_publish_together(tmp_path, monkey
 def test_open_reader_and_selected_manifest_keep_their_generation(tmp_path, monkeypatch):
     from lynchpin.sources import health_loaders
     monkeypatch.setattr(health_io, "PROCESSED", tmp_path)
-    monkeypatch.setattr(health_loaders, "_PROCESSED", tmp_path)
+    monkeypatch.setattr(health_loaders, "processed_root", lambda: tmp_path)
     health_io.write_jsonl([{"value": 1}, {"value": 2}], "health_fixture.jsonl", "Fixture", False)
     manifest = json.loads((tmp_path / "health_fixture.manifest.json").read_text())
     reader = health_loaders.load_jsonl("health_fixture.jsonl")

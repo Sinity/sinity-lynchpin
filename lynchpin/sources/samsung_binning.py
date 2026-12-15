@@ -1,8 +1,8 @@
 """Per-minute / per-window Samsung Health binning data.
 
-The processed JSONL files at /realm/health/processed/health_stress.jsonl
+The processed JSONL files at <health root>/processed/health_stress.jsonl
 and health_hrv.jsonl give 1-hour-window summaries. The raw GDPR export at
-/realm/account/samsung/extracted/2026-03-30/.../Stress Internal Data/
+<accounts root>/samsung/extracted/<date>/samsungcloud_*_access/Stress Internal Data/
 and Health HRV/ contains finer-grained binning_data fields:
 
   - Stress Internal Data: per-MINUTE stress scores (60s bins), 2022-08 onwards
@@ -28,22 +28,25 @@ import json
 from ..core.primitives import _instant
 
 
-SAMSUNG_GDPR_ROOT_DEFAULT = Path(
-    "/realm/account/samsung/extracted/2026-03-30/"
-    "samsungcloud_gk000066110879_20260329_access"
-)
+def samsung_cloud_folder(name: str) -> Path:
+    """The ``name`` folder of the newest Samsung Cloud export holding it.
+
+    Exports are extracted as ``<accounts>/samsung/extracted/<date>/
+    samsungcloud_<request>_access/``; one request holds messages, another
+    health records, so the folder decides which request is read. Without a
+    matching export the path under the accounts root is returned and reads
+    as absent.
+    """
+    from ..core.config import get_config
+
+    extracted = get_config().accounts_root / "samsung/extracted"
+    candidates = sorted(extracted.glob(f"*/samsungcloud_*_access/{name}"), reverse=True)
+    return candidates[0] if candidates else extracted / name
 
 
 def _gdpr_root() -> Path:
-    """Locate the Samsung Cloud GDPR extracted directory.
-
-    Override via env LYNCHPIN_SAMSUNG_GDPR_ROOT if needed.
-    """
-    import os
-    env = os.environ.get("LYNCHPIN_SAMSUNG_GDPR_ROOT")
-    if env:
-        return Path(env)
-    return SAMSUNG_GDPR_ROOT_DEFAULT
+    """The Samsung Cloud export that holds the health records."""
+    return samsung_cloud_folder("Stress Internal Data").parent
 
 
 @dataclass(frozen=True)
