@@ -8,6 +8,23 @@ from ..core.evidence import EvidenceProvenance
 from ..core.evidence_graph import EvidenceNode, EvidenceNodeKind
 
 
+def _lane_end_dates(*names: str) -> dict[str, str | None]:
+    """Last covered date of each source lane, so absence past it is not read as zero."""
+    from ..core.config import get_config
+    from ..materialization import _dataset_builders
+
+    builders = _dataset_builders()
+    cfg = get_config()
+    ends: dict[str, str | None] = {}
+    for name in names:
+        try:
+            last = builders[name](cfg).last_date
+        except Exception:  # noqa: BLE001 - an unreadable lane has no stated end
+            last = None
+        ends[name] = last.isoformat() if last is not None else None
+    return ends
+
+
 def add_health(nodes: list[EvidenceNode], *, start: date, end: date) -> None:
     from ..materialization import ensure_materialized
     from .health_bridge import (
@@ -21,6 +38,11 @@ def add_health(nodes: list[EvidenceNode], *, start: date, end: date) -> None:
         budget="manual",
     )
 
+    lane_end = _lane_end_dates("sleep", "health", "activitywatch_derived")
+    sleep_lane = {"lane_end": lane_end["sleep"]}
+    health_lane = {"lane_end": lane_end["health"]}
+    link_lanes = {"lane_end": lane_end["sleep"], "activity_lane_end": lane_end["activitywatch_derived"]}
+
     for sq in build_sleep_evidence(start=start, end=end, ensure=False):
         nodes.append(
             EvidenceNode(
@@ -30,7 +52,7 @@ def add_health(nodes: list[EvidenceNode], *, start: date, end: date) -> None:
                 date=sq.date,
                 project=None,
                 summary=sq.summary,
-                payload=sq.payload,
+                payload={**sq.payload, **sleep_lane},
                 provenance=EvidenceProvenance("sleep", "materialized"),
             )
         )
@@ -44,7 +66,7 @@ def add_health(nodes: list[EvidenceNode], *, start: date, end: date) -> None:
                 date=hm.date,
                 project=None,
                 summary=hm.summary,
-                payload=hm.payload,
+                payload={**hm.payload, **health_lane},
                 provenance=EvidenceProvenance("health", "materialized"),
             )
         )
@@ -72,7 +94,7 @@ def add_health(nodes: list[EvidenceNode], *, start: date, end: date) -> None:
                 date=link.sleep_date,
                 project=None,
                 summary=link.summary,
-                payload=link.payload,
+                payload={**link.payload, **link_lanes},
                 provenance=EvidenceProvenance("sleep", "materialized"),
             )
         )

@@ -43,9 +43,9 @@ class SleepProductivityLink:
     sleep_date: date
     workday_date: date
     sleep_hours: float
-    workday_active_hours: float
-    workday_deep_work_min: float
-    productivity_vs_baseline: str | None
+    workday_active_hours: float | None
+    workday_deep_work_min: float | None
+    productivity_vs_baseline: float | None
     summary: str
     payload: dict[str, Any]
 
@@ -217,53 +217,43 @@ def build_sleep_productivity_links(
     """Build sleep-to-productivity correlation links."""
     from ..sources.sleep import sleep_productivity
 
-    links: list[SleepProductivityLink] = []
-    for sp in sleep_productivity(start=start, end=end):
-        links.append(SleepProductivityLink(
-            id=f"sleep-prod:{sp.sleep_date.isoformat()}",
-            sleep_date=sp.sleep_date,
-            workday_date=sp.sleep_date + timedelta(days=1),
-            sleep_hours=round(sp.sleep_hours, 1),
-            workday_active_hours=round(sp.workday_active_hours, 1),
-            workday_deep_work_min=round(sp.workday_deep_work_min, 1),
-            productivity_vs_baseline=sp.productivity_vs_baseline,
-            summary=(
-                f"Sleep {sp.sleep_hours:.1f}h (score={sp.sleep_score}) → "
-                f"next-day active={sp.workday_active_hours:.1f}h, "
-                f"deep work={sp.workday_deep_work_min:.0f}min "
-                f"({sp.productivity_vs_baseline or 'vs baseline'})"
-            ),
-            payload={
-                "sleep_hours": sp.sleep_hours,
-                "sleep_score": sp.sleep_score,
-                "sleep_quality": sp.sleep_quality,
-                "workday_active_hours": sp.workday_active_hours,
-                "workday_deep_work_min": sp.workday_deep_work_min,
-                "productivity_vs_baseline": sp.productivity_vs_baseline,
-            },
-        ))
-    return tuple(links)
+    return tuple(
+        sleep_productivity_link_from_row(sp)
+        for sp in sleep_productivity(start=start, end=end)
+    )
+
+
+def _round(value: float | None, digits: int) -> float | None:
+    return round(value, digits) if value is not None else None
 
 
 def sleep_productivity_link_from_row(row: Any) -> SleepProductivityLink:
+    """Link one night to activity on its wake day; uncovered activity stays None."""
+    if row.workday_active_hours is None:
+        activity = "wake-day activity not covered"
+    else:
+        ratio = (
+            f"{row.productivity_vs_baseline:g}x baseline"
+            if row.productivity_vs_baseline is not None else "no baseline"
+        )
+        activity = (
+            f"wake-day active={row.workday_active_hours:.1f}h, "
+            f"deep work={row.workday_deep_work_min or 0:.0f}min ({ratio})"
+        )
     return SleepProductivityLink(
         id=f"sleep-prod:{row.sleep_date.isoformat()}",
         sleep_date=row.sleep_date,
-        workday_date=row.sleep_date + timedelta(days=1),
+        workday_date=row.wake_date,
         sleep_hours=round(row.sleep_hours, 1),
-        workday_active_hours=round(row.workday_active_hours, 1),
-        workday_deep_work_min=round(row.workday_deep_work_min, 1),
-        productivity_vs_baseline=str(row.productivity_vs_baseline),
-        summary=(
-            f"Sleep {row.sleep_hours:.1f}h (score={row.sleep_score}) -> "
-            f"next-day active={row.workday_active_hours:.1f}h, "
-            f"deep work={row.workday_deep_work_min:.0f}min "
-            f"({row.productivity_vs_baseline:g}x baseline)"
-        ),
+        workday_active_hours=_round(row.workday_active_hours, 1),
+        workday_deep_work_min=_round(row.workday_deep_work_min, 1),
+        productivity_vs_baseline=row.productivity_vs_baseline,
+        summary=f"Sleep {row.sleep_hours:.1f}h (score={row.sleep_score}) -> {activity}",
         payload={
             "sleep_hours": row.sleep_hours,
             "sleep_score": row.sleep_score,
             "sleep_quality": row.sleep_quality,
+            "wake_date": row.wake_date.isoformat(),
             "workday_active_hours": row.workday_active_hours,
             "workday_deep_work_min": row.workday_deep_work_min,
             "productivity_vs_baseline": row.productivity_vs_baseline,

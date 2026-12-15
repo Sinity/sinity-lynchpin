@@ -14,7 +14,7 @@ from typing import Any, Iterator, Optional
 
 from ..core.config import get_config
 from ..core.coverage import CoverageBounds
-from ..core.parse import parse_datetime as _parse_dt, safe_float as _safe_float, in_date_range
+from ..core.parse import as_local, parse_datetime as _parse_dt, safe_float as _safe_float, in_date_range
 from ..core.primitives import logical_date
 from ..core.source import read_jsonl_with
 
@@ -97,6 +97,10 @@ class SleepMetrics:
     proxy_score: Optional[float] = None  # heuristic score for unscored nights
 
 
+# ``SleepEntry.date`` shadows the type inside the class body.
+_Date = date
+
+
 @dataclass(frozen=True)
 class SleepEntry:
     date: date
@@ -108,6 +112,17 @@ class SleepEntry:
     nap_evidence: Optional[str] = None  # 'vitality_nap' | 'short_daytime'
     signals: Optional[NightSignals] = None
     saa_relation: Optional[str] = None  # 'mirror' | 'independent' (merged only)
+
+    @property
+    def wake_date(self) -> _Date:
+        """The day whose activity follows this sleep.
+
+        The local calendar date of the final wake: waking at 05:30 starts the
+        logical day that begins at 06:00 that date, and waking at 15:00 after
+        day sleep continues that same date.
+        """
+        ends = [s.end for s in self.segments if s.end != datetime.min]
+        return as_local(max(ends)).date() if ends else self.date + timedelta(days=1)
 
     @property
     def is_nap(self) -> bool:
@@ -201,7 +216,9 @@ def _hydrate_entry(rec: dict[str, Any]) -> SleepEntry | None:
 
     if start_dt is None:
         return None
-    d = start_dt.date()
+    # A night belongs to the logical day of its onset: 01:30 sleep is still
+    # the previous day's night, not the next calendar day's.
+    d = logical_date(start_dt)
 
     # Build segments (Samsung format has one implicit segment per record)
     segments: list[SleepSegment] = []
@@ -593,9 +610,11 @@ class SleepProductivity:
     sleep_hours: float
     sleep_score: Optional[float]
     sleep_quality: str
-    workday_active_hours: float
-    workday_deep_work_min: float
-    productivity_vs_baseline: float
+    wake_date: date
+    # None when ActivityWatch has no coverage for the wake day; never 0.
+    workday_active_hours: Optional[float]
+    workday_deep_work_min: Optional[float]
+    productivity_vs_baseline: Optional[float]
 
 
 SLEEP_PRODUCTIVITY_CHUNK_DAYS = 30
@@ -605,7 +624,7 @@ def sleep_productivity(
     *, start: date, end: date, chunk_days: int = SLEEP_PRODUCTIVITY_CHUNK_DAYS,
     ensure: bool = True,
 ) -> list[SleepProductivity]:
-    """Join sleep data with next-day ActivityWatch activity and deep work.
+    """Join each night with ActivityWatch activity and deep work on its wake day.
 
     ActivityWatch reads are bounded by ``chunk_days``. The baseline is
     accumulated across all chunks so the output retains the full-range
@@ -630,8 +649,8 @@ def sleep_productivity(
     )
     from datetime import timedelta
 
-    aw_start = min(e.date for e in sleep_data) + timedelta(days=1)
-    aw_end = max(e.date for e in sleep_data) + timedelta(days=2)
+    aw_start = min(e.wake_date for e in sleep_data)
+    aw_end = max(e.wake_date for e in sleep_data) + timedelta(days=1)
     derived_first, derived_last = _activitywatch_derived_bounds()
     active_map: dict[date, float] = {}
     cursor = aw_start
@@ -701,17 +720,23 @@ def sleep_productivity(
 
     result: list[SleepProductivity] = []
     for entry in sleep_data:
-        workday = entry.date + timedelta(days=1)
-        active_h = active_map.get(workday, 0) / 3600
-        dw_min = dw_by_day.get(workday, 0)
-        vs_baseline = active_h / baseline_hours if baseline_hours > 0 else 0
+        workday = entry.wake_date
+        active_seconds = active_map.get(workday)
+        covered = active_seconds is not None
+        active_h = active_seconds / 3600 if active_seconds is not None else None
+        dw_min = dw_by_day.get(workday, 0.0) if covered else None
+        vs_baseline = (
+            active_h / baseline_hours
+            if active_h is not None and baseline_hours > 0 else None
+        )
         result.append(SleepProductivity(
             sleep_date=entry.date,
             sleep_hours=round((composite_minutes.get(entry.date) or entry.total_minutes) / 60, 2),
             sleep_score=entry.effective_score, sleep_quality=entry.quality_label,
-            workday_active_hours=round(active_h, 2),
-            workday_deep_work_min=round(dw_min, 1),
-            productivity_vs_baseline=round(vs_baseline, 2),
+            wake_date=workday,
+            workday_active_hours=round(active_h, 2) if active_h is not None else None,
+            workday_deep_work_min=round(dw_min, 1) if dw_min is not None else None,
+            productivity_vs_baseline=round(vs_baseline, 2) if vs_baseline is not None else None,
         ))
     return result
 

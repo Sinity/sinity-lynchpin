@@ -18,7 +18,7 @@ from ._manifest import atomic_write_ndjson, guard_incremental_shrinkage, write_m
 
 
 ProductivityRow = dict[str, Any]
-SLEEP_PRODUCTIVITY_SCHEMA_VERSION = 1
+SLEEP_PRODUCTIVITY_SCHEMA_VERSION = 2
 
 
 def materialize_sleep_productivity(
@@ -77,6 +77,7 @@ def _productivity_row(row: Any) -> ProductivityRow:
         "sleep_hours": row.sleep_hours,
         "sleep_score": row.sleep_score,
         "sleep_quality": row.sleep_quality,
+        "wake_date": row.wake_date.isoformat(),
         "workday_active_hours": row.workday_active_hours,
         "workday_deep_work_min": row.workday_deep_work_min,
         "productivity_vs_baseline": row.productivity_vs_baseline,

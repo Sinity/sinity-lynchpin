@@ -147,6 +147,7 @@ def test_sleep_productivity_chunks_activitywatch_and_uses_logical_deep_work_day(
             score_estimated=False,
             metrics=None,
             signals=None,
+            wake_date=date(2026, 3, 2),
             segments=(SimpleNamespace(
                 start=datetime(2026, 3, 1, 23, 0),
                 end=datetime(2026, 3, 1, 23, 0) + timedelta(minutes=420),
@@ -162,6 +163,7 @@ def test_sleep_productivity_chunks_activitywatch_and_uses_logical_deep_work_day(
             score_estimated=False,
             metrics=None,
             signals=None,
+            wake_date=date(2026, 3, 3),
             segments=(SimpleNamespace(
                 start=datetime(2026, 3, 2, 23, 0),
                 end=datetime(2026, 3, 2, 23, 0) + timedelta(minutes=390),
@@ -200,6 +202,7 @@ def test_sleep_productivity_preserves_raw_activity_after_derived_tail(monkeypatc
     entries = [
         SimpleNamespace(
             date=day,
+            wake_date=day + timedelta(days=1),
             total_minutes=420.0,
             effective_score=80.0,
             quality_label="good",
@@ -431,3 +434,48 @@ def test_sleep_stage_movement_flags_contradicted_deep(monkeypatch):
     # awake interval has no bins -> None, never contradicted
     assert awake.movement_mean is None and not awake.contradicted
     assert STAGE_MOVEMENT_CONTRADICTION_LEVEL == 2.0
+
+
+def test_night_keys_by_onset_logical_day_and_joins_wake_day(tmp_path, monkeypatch):
+    sleep_file = tmp_path / "sleep_merged.jsonl"
+    _write_rows(sleep_file, [{
+        "start_local": "2026-03-16T01:30:00+01:00",
+        "end_local": "2026-03-16T09:00:00+01:00",
+        "source": "merged",
+        "sleep_metrics": {"sleep_duration": 450},
+    }])
+    monkeypatch.setattr("lynchpin.sources.sleep.get_config", lambda: SimpleNamespace(sleep_jsonl=sleep_file))
+    monkeypatch.setattr(
+        "lynchpin.sources.activitywatch.active_seconds_by_date",
+        lambda start, end, *, ensure=True: {date(2026, 3, 16): 7200.0} if start <= date(2026, 3, 16) < end else {},
+    )
+    monkeypatch.setattr("lynchpin.sources.activitywatch.deep_work", lambda *, start, end: ())
+    monkeypatch.setattr("lynchpin.sources.sleep._activitywatch_derived_bounds", lambda: (None, None))
+
+    (entry,) = list(entries())
+    assert entry.date == date(2026, 3, 15)
+    assert entry.wake_date == date(2026, 3, 16)
+    (row,) = sleep_productivity(start=date(2026, 3, 15), end=date(2026, 3, 15))
+    assert row.sleep_date == date(2026, 3, 15)
+    assert row.wake_date == date(2026, 3, 16)
+    assert row.workday_active_hours == 2.0
+    assert row.workday_deep_work_min == 0.0
+
+
+def test_sleep_productivity_leaves_uncovered_wake_day_as_none(tmp_path, monkeypatch):
+    sleep_file = tmp_path / "sleep_merged.jsonl"
+    _write_rows(sleep_file, [{
+        "start_local": "2026-03-15T23:00:00+01:00",
+        "end_local": "2026-03-16T07:00:00+01:00",
+        "source": "merged",
+        "sleep_metrics": {"sleep_duration": 480},
+    }])
+    monkeypatch.setattr("lynchpin.sources.sleep.get_config", lambda: SimpleNamespace(sleep_jsonl=sleep_file))
+    monkeypatch.setattr("lynchpin.sources.activitywatch.active_seconds_by_date", lambda start, end, *, ensure=True: {})
+    monkeypatch.setattr("lynchpin.sources.activitywatch.deep_work", lambda *, start, end: ())
+    monkeypatch.setattr("lynchpin.sources.sleep._activitywatch_derived_bounds", lambda: (None, None))
+
+    (row,) = sleep_productivity(start=date(2026, 3, 15), end=date(2026, 3, 15))
+    assert row.workday_active_hours is None
+    assert row.workday_deep_work_min is None
+    assert row.productivity_vs_baseline is None

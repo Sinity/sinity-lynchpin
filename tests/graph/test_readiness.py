@@ -23,6 +23,7 @@ def _make_sleep_productivity_row(
 ) -> SimpleNamespace:
     return SimpleNamespace(
         sleep_date=on,
+        wake_date=on + timedelta(days=1),
         sleep_hours=sleep_hours,
         sleep_score=sleep_score,
         sleep_quality="good",

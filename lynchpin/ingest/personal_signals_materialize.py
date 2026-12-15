@@ -480,10 +480,14 @@ def _window_personal_daily_signal_rows(
     clip = _clip_window(audit_by_name, "sleep", window_start, window_end)
     if clip is not None:
         from ..sources.sleep import entries_in_range, sleep_architecture
+        from ..sources.sleep_composite import composite_minutes_by_date
 
         clip_start, clip_end = clip
+        composite = composite_minutes_by_date(start=clip_start, end=_inclusive_end(clip_end))
         for entry in entries_in_range(start=clip_start, end=_inclusive_end(clip_end)):
-            add("sleep", entry.date, "sleep_minutes", float(entry.total_minutes), quality=entry.quality_label)
+            # Composite main-episode minutes, not the single canonical record.
+            minutes = composite.get(entry.date) or entry.total_minutes
+            add("sleep", entry.date, "sleep_minutes", float(minutes), quality=entry.quality_label)
             if entry.avg_score is not None:
                 add("sleep", entry.date, "sleep_score", float(entry.avg_score))
         for arch in sleep_architecture(start=clip_start, end=_inclusive_end(clip_end)):

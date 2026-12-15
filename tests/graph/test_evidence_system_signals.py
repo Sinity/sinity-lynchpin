@@ -57,6 +57,7 @@ def test_add_health_materialized_includes_ensured_sleep_productivity(monkeypatch
         lambda *, start, end, ensure=True: (
             SimpleNamespace(
                 sleep_date=date(2026, 6, 1),
+                wake_date=date(2026, 6, 2),
                 sleep_hours=7.0,
                 sleep_score=80.0,
                 sleep_quality="good",
@@ -113,6 +114,7 @@ def test_add_health_uses_sleep_productivity_product_in_network_mode(monkeypatch)
         lambda *, start, end, ensure=True: (
             SimpleNamespace(
                 sleep_date=date(2026, 6, 1),
+                wake_date=date(2026, 6, 2),
                 sleep_hours=7.0,
                 sleep_score=80.0,
                 sleep_quality="good",

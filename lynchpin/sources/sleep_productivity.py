@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterator
 
@@ -17,9 +17,11 @@ class SleepProductivityRow:
     sleep_hours: float
     sleep_score: float | None
     sleep_quality: str
-    workday_active_hours: float
-    workday_deep_work_min: float
-    productivity_vs_baseline: float
+    wake_date: date
+    # None when the wake day had no ActivityWatch coverage.
+    workday_active_hours: float | None
+    workday_deep_work_min: float | None
+    productivity_vs_baseline: float | None
 
 
 def sleep_productivity_path(root: Path | None = None) -> Path:
@@ -61,12 +63,18 @@ def iter_sleep_productivity(
             if end is not None and sleep_date >= end:
                 continue
             raw_score = payload.get("sleep_score")
+            raw_wake = payload.get("wake_date")
             yield SleepProductivityRow(
                 sleep_date=sleep_date,
                 sleep_hours=float(payload.get("sleep_hours") or 0.0),
                 sleep_score=float(raw_score) if raw_score is not None else None,
                 sleep_quality=str(payload.get("sleep_quality") or "unknown"),
-                workday_active_hours=float(payload.get("workday_active_hours") or 0.0),
-                workday_deep_work_min=float(payload.get("workday_deep_work_min") or 0.0),
-                productivity_vs_baseline=float(payload.get("productivity_vs_baseline") or 0.0),
+                wake_date=date.fromisoformat(str(raw_wake)) if raw_wake else sleep_date + timedelta(days=1),
+                workday_active_hours=_optional_float(payload.get("workday_active_hours")),
+                workday_deep_work_min=_optional_float(payload.get("workday_deep_work_min")),
+                productivity_vs_baseline=_optional_float(payload.get("productivity_vs_baseline")),
             )
+
+
+def _optional_float(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) else None

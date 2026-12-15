@@ -167,7 +167,7 @@ def _build_training_rows(*, start: date, end: date) -> list[_TrainingRow]:
 
     rows: list[_TrainingRow] = []
     for sleep_date, sp_row in sorted(sp_by_date.items()):
-        workday = sleep_date + timedelta(days=1)
+        workday = sp_row.wake_date
         target = sp_row.workday_deep_work_min
         if target is None:
             continue

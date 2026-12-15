@@ -39,6 +39,7 @@ def test_materialize_sleep_productivity_merges_window_and_tracks_coverage(monkey
         lambda *, start, end, ensure=True: (ensure_calls.append(ensure) or [
             SimpleNamespace(
                 sleep_date=date(2026, 5, 2),
+                wake_date=date(2026, 5, 3),
                 sleep_hours=6.5,
                 sleep_score=70.0,
                 sleep_quality="fair",

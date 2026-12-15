@@ -1039,6 +1039,10 @@ def test_personal_daily_signal_rows_include_rich_physiology_metrics(monkeypatch)
 
     monkeypatch.setattr("lynchpin.sources.health.daily_health_summary", lambda *, start, end: [health])
     monkeypatch.setattr("lynchpin.sources.sleep.entries_in_range", lambda *, start, end: [sleep_entry])
+    monkeypatch.setattr(
+        "lynchpin.sources.sleep_composite.composite_minutes_by_date",
+        lambda **_kw: {date(2026, 5, 1): 465.0},
+    )
     monkeypatch.setattr("lynchpin.sources.sleep.sleep_architecture", lambda *, start, end: [sleep_arch])
 
     rows = _window_personal_daily_signal_rows(
@@ -1080,6 +1084,8 @@ def test_personal_daily_signal_rows_include_rich_physiology_metrics(monkeypatch)
     assert ("health", date(2026, 5, 1), "spo2_avg", 97.0, {"count": 2}) in rows
     assert ("health", date(2026, 5, 1), "vitality_score", 88.0, {"calories": 2400.0}) in rows
     assert ("sleep", date(2026, 5, 1), "sleep_score", 82.0, {}) in rows
+    # Composite main-episode minutes, not the canonical record's 420.
+    assert ("sleep", date(2026, 5, 1), "sleep_minutes", 465.0, {"quality": "good"}) in rows
     assert ("sleep", date(2026, 5, 1), "sleep_deep_pct", 18.6, {"sleep_id": "sleep-1"}) in rows
     assert ("sleep", date(2026, 5, 1), "sleep_stage_transitions", 7.0, {"sleep_id": "sleep-1"}) in rows
     assert ("sleep", date(2026, 5, 1), "sleep_first_rem_minutes", 95.0, {"sleep_id": "sleep-1"}) in rows
@@ -1117,6 +1123,7 @@ def test_personal_daily_signal_rows_translate_half_open_window_for_inclusive_rea
     monkeypatch.setattr("lynchpin.sources.health.daily_health_summary", empty_daily("health"))
     monkeypatch.setattr("lynchpin.sources.keylog.daily_activity", empty_daily("keylog"))
     monkeypatch.setattr("lynchpin.sources.sleep.entries_in_range", empty_daily("sleep"))
+    monkeypatch.setattr("lynchpin.sources.sleep_composite.composite_minutes_by_date", lambda **_kw: {})
     monkeypatch.setattr("lynchpin.sources.sleep.sleep_architecture", empty_daily("sleep_architecture"))
     monkeypatch.setattr("lynchpin.sources.substance.daily_summary", empty_daily("substance"))
 
@@ -1380,3 +1387,4 @@ def test_daily_manifest_invalidates_when_optional_input_appears(tmp_path):
     assert _manifest_inputs_current(manifest, ())
     absent.write_text("{}\n")
     assert not _manifest_inputs_current(manifest, ())
+
