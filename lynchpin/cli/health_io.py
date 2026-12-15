@@ -13,6 +13,7 @@ import shutil
 import sys
 import tarfile
 import zipfile
+from lynchpin.materializers.generations import retain_selected_generation
 from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -399,8 +400,8 @@ def _publish_product_locked(out: Path, records: list[dict[str, Any]], label: str
     _sync_directory(store)
 
     if not current.exists():
-        # Keep every original payload and original metadata as recovery evidence.
-        # Installing the links is harmless while current selects these originals.
+        # Select the original payloads first so readers never lose a path while
+        # the links are installed; retention drops them once the new one is selected.
         previous = store / uuid4().hex
         previous.mkdir(mode=0o700)
         for name in names:
@@ -422,8 +423,10 @@ def _publish_product_locked(out: Path, records: list[dict[str, Any]], label: str
     for name in names:
         _replace_link(out.parent / name, f"{store.name}/current/{name}")
     _sync_directory(out.parent)
+    replaced = os.readlink(current)
     _replace_link(current, generation.name)
     _sync_directory(store)
+    retain_selected_generation(store, previous=replaced)
 
 
 def _record_date_bounds(records: list[dict[str, Any]]) -> tuple[str | None, str | None]:

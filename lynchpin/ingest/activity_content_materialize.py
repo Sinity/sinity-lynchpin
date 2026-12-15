@@ -9,6 +9,7 @@ import shutil
 import uuid
 import sqlite3
 import sys
+from lynchpin.materializers.generations import retain_selected_generation
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -396,8 +397,9 @@ def materialize_activity_content(
 ) -> dict[str, Any]:
     """Stage the accumulator and both products, then select them together.
 
-    Old and interrupted generations remain recoverable. Stable file public paths
-    traverse one directory pointer; readers resolve it before opening a product.
+    Only the selected generation is retained; earlier and interrupted ones are
+    regenerable from owner inputs. Stable file public paths traverse one
+    directory pointer; readers resolve it before opening a product.
     """
     allow_history_bootstrap = allow_history_bootstrap or (start is None and end is None)
     output = output or activity_content_daily_path()
@@ -462,6 +464,7 @@ def materialize_activity_content(
         # the one publication rename. No rollback can undo a selected generation.
         _flush_bundle(generation)
         _select_bundle(root, generation)
+        retain_selected_generation(root, previous=previous.name)
         return manifest
 
 

@@ -151,8 +151,10 @@ date bounds and the full SHA-256 digest describe the emitted bytes.
 
 Readers select one generation per product, while an active input snapshot keeps
 its captured identity. Migration preserves original payloads and metadata, and
-previous generations remain retained. They are owner-managed recovery material,
-not age-based cleanup candidates. These publication guarantees do not establish
+only the selected generation and the one it replaced (for readers that resolved
+it just before the switch) are retained: products are regenerable from their
+retained owner inputs, so each publication removes older and interrupted
+generations under the product writer lock. These publication guarantees do not establish
 raw-export conservation or per-record source-snapshot provenance.
 
 ### Samsung GDPR export availability
