@@ -13,6 +13,7 @@ from typing import Any, Iterable
 
 from ..core.config import get_config
 from ..core.io import latest_mtime_iso
+from ..core.primitives import logical_date
 from ..sources.exports_messenger import (
     MessengerMessage,
     iter_fbmessenger_messages,
@@ -24,7 +25,7 @@ from ..sources.spotify import iter_streams
 from ._manifest import atomic_write_ndjson, atomic_write_text, write_manifest
 
 
-SPOTIFY_STREAMS_SCHEMA_VERSION = 2
+SPOTIFY_STREAMS_SCHEMA_VERSION = 3
 REDDIT_CANONICAL_SCHEMA_VERSION = 2
 RAINDROP_BOOKMARKS_SCHEMA_VERSION = 4
 MESSENGER_CANONICAL_SCHEMA_VERSION = 3
@@ -94,6 +95,11 @@ def materialize_spotify() -> dict[str, Any]:
         source_files=source_files,
         schema_version=SPOTIFY_STREAMS_SCHEMA_VERSION,
         extra={
+            # Daily products bucket plays by logical day; their window ends here.
+            "last_logical_date": (
+                max(logical_date(datetime.fromisoformat(str(row["end_time"]))) for row in ordered).isoformat()
+                if ordered else None
+            ),
             "basic_plays_matched_extended": basic_matched,
             "basic_plays_unmatched": basic_unmatched,
         },

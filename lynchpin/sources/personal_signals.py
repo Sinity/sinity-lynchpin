@@ -163,8 +163,16 @@ def spotify_daily_window(*, start: date, end: date) -> tuple[date, date] | None:
                 raise SourceUnavailableError("spotify", reason="no Spotify export or verified daily product is available")
     if exported is None or exported.status != "ready" or exported.first_date is None or exported.last_date is None:
         raise MaterializationError("spotify_daily", reason="current export bounds are unavailable or invalid")
+    last_day = exported.last_date
+    for path in getattr(exported, "materialized_paths", ()):
+        if path.name.endswith(".manifest.json"):
+            # Plays before the logical-day boundary on the last calendar day
+            # belong to the previous logical day, which the daily product uses.
+            logical_last = json.loads(read_input_path(path).read_text(encoding="utf-8")).get("last_logical_date")
+            if logical_last:
+                last_day = min(last_day, date.fromisoformat(logical_last))
     clipped_start = max(start, exported.first_date)
-    clipped_end = min(end, exported.last_date + timedelta(days=1))
+    clipped_end = min(end, last_day + timedelta(days=1))
     return (clipped_start, clipped_end) if clipped_start < clipped_end else None
 
 
