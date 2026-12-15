@@ -1073,6 +1073,9 @@ def test_incremental_promotion_ends_at_the_earliest_product_chunk(monkeypatch, t
     plan = [replace(step, effective_window=(date(2026, 1, 1), chunk_end)) if step.product == "atuin" else step for step in steps]
     monkeypatch.setattr(materialize, "_all_history_window", lambda: (start, catch_up_end))
     monkeypatch.setattr(materialize, "_catch_up_end", lambda _start, end: end)
+    monkeypatch.setattr(materialize, "_published_graph_end", lambda: date(2026, 1, 5))
+    lagging = replace(plan[0], product="spotify_daily", effective_window=(date(2025, 1, 1), date(2025, 2, 1)))
+    plan = [*plan, lagging]
     monkeypatch.setattr(materialize, "plan_materializations", lambda **_kwargs: plan)
     monkeypatch.setattr(materialize, "_bounded_incremental_graph_tail", lambda *_a, **kw: kw["requested_tail_start"])
     monkeypatch.setattr(materialize, "_align_incremental_product_windows", lambda plan, window, **_kw: plan)
@@ -1087,4 +1090,6 @@ def test_incremental_promotion_ends_at_the_earliest_product_chunk(monkeypatch, t
 
     assert materialize.main(["--all", "--promote", "--history", "incremental", "--plan-json", "--progress", "quiet"]) == 0
     rendered = json.loads(capsys.readouterr().out)
-    assert all(step["effective_window"] is None or step["effective_window"]["end"] <= chunk_end.isoformat() for step in rendered)
+    windows = [step["effective_window"] for step in rendered if step["effective_window"]]
+    assert all(window["end"] <= chunk_end.isoformat() for window in windows)
+    assert all(window["start"] < window["end"] for window in windows)

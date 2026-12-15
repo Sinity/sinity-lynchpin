@@ -171,8 +171,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.promote and args.history == "incremental":
         # Each product advances at most one catch-up chunk from its own cursor;
         # the published generation cannot claim days a chunk has not reached.
+        # A step whose chunk ends before the published graph end (a product
+        # still filling its own history) is not on the publication frontier.
+        frontier = _published_graph_end() or date.min
         chunk_end = min(
-            (step.window[1] for step in plan if step.action == "materialize" and step.window is not None),
+            (
+                step.window[1] for step in plan
+                if step.action == "materialize" and step.window is not None and step.window[1] > frontier
+            ),
             default=None,
         )
         if chunk_end is not None and chunk_end < date.fromisoformat(args.end):
@@ -183,8 +189,8 @@ def main(argv: list[str] | None = None) -> int:
                 start=date.fromisoformat(args.start), end=chunk_end, projects=(),
             )
             plan = [
-                replace(step, effective_window=(step.window[0], min(step.window[1], chunk_end)))
-                if step.window is not None and step.window[1] > chunk_end else step
+                replace(step, effective_window=(step.window[0], chunk_end))
+                if step.window is not None and step.window[0] < chunk_end < step.window[1] else step
                 for step in plan
             ]
     _progress(f"plan ready: {len(plan)} step(s)")
@@ -548,12 +554,7 @@ def _bounded_incremental_graph_tail(
         )
     return tail
 
-def _catch_up_end(full_start: date, end: date) -> date:
-    """Bound one incremental pass to ``CATCH_UP_MAX_DAYS`` past the published graph.
-
-    After a long publication gap each converge pass advances the published
-    generation by at most this span; repeated passes reach the present.
-    """
+def _published_graph_end() -> date | None:
     from lynchpin.substrate.connection import serving_generation
 
     try:
@@ -561,9 +562,18 @@ def _catch_up_end(full_start: date, end: date) -> date:
             row = serving.connection.execute(
                 "SELECT max(end_date) FROM evidence_graph_build WHERE len(projects) = 0"
             ).fetchone()
-    except Exception:  # noqa: BLE001 - without a readable generation the backlog rule decides
-        return end
-    published_end = row[0] if row else None
+    except Exception:  # noqa: BLE001 - without a readable generation there is no frontier
+        return None
+    return row[0] if row else None
+
+
+def _catch_up_end(full_start: date, end: date) -> date:
+    """Bound one incremental pass to ``CATCH_UP_MAX_DAYS`` past the published graph.
+
+    After a long publication gap each converge pass advances the published
+    generation by at most this span; repeated passes reach the present.
+    """
+    published_end = _published_graph_end()
     if published_end is None or published_end < full_start:
         return end
     return min(end, published_end + timedelta(days=CATCH_UP_MAX_DAYS))
