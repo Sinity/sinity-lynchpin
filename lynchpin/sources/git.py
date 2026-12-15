@@ -278,7 +278,8 @@ def commits_in_range(*, start: date, end: date) -> Iterator[GitCommit]:
 
 def active_repo_paths(names: Optional[Sequence[str]] = None) -> List[Path]:
     return [
-        r.path for r in repos(names=names) if r.exists and _is_git_repo_root(r.path)
+        r.path for r in repos(names=names)
+        if r.path is not None and r.exists and _is_git_repo_root(r.path)
     ]
 
 
@@ -778,7 +779,7 @@ def summarize_commit_activity(
 ) -> tuple[Dict[str, int], Dict[str, Counter[str]]]:
     counts: Dict[str, int] = defaultdict(int)
     per_month_repos: Dict[str, Counter[str]] = defaultdict(Counter)
-    paths = list(repos_seq) if repos_seq else [r.path for r in repos() if r.exists]
+    paths = list(repos_seq) if repos_seq else [r.path for r in repos() if r.path is not None and r.exists]
     for event in iter_commit_activity(
         paths, start_month=start_month, end_month=end_month
     ):
