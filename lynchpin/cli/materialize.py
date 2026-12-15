@@ -168,6 +168,25 @@ def main(argv: list[str] | None = None) -> int:
                     selected.add(dependency)
                     pending.append(dependency)
         plan = [step for step in plan if step.product in selected]
+    if args.promote and args.history == "incremental":
+        # Each product advances at most one catch-up chunk from its own cursor;
+        # the published generation cannot claim days a chunk has not reached.
+        chunk_end = min(
+            (step.window[1] for step in plan if step.action == "materialize" and step.window is not None),
+            default=None,
+        )
+        if chunk_end is not None and chunk_end < date.fromisoformat(args.end):
+            from .substrate_snapshot import _snapshot_refresh_id
+
+            args.end = chunk_end.isoformat()
+            publication_refresh_id = _snapshot_refresh_id(
+                start=date.fromisoformat(args.start), end=chunk_end, projects=(),
+            )
+            plan = [
+                replace(step, effective_window=(step.window[0], min(step.window[1], chunk_end)))
+                if step.window is not None and step.window[1] > chunk_end else step
+                for step in plan
+            ]
     _progress(f"plan ready: {len(plan)} step(s)")
     dependency_model = materializer_dependency_model(plan)
     planned_writer_waves = materializer_execution_waves(dependency_model)

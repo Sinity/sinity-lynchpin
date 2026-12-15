@@ -1058,3 +1058,25 @@ def test_catch_up_end_bounds_each_pass_after_a_publication_gap(monkeypatch, tmp_
     first = materialize._catch_up_end(start, today)
     assert first == date(2026, 10, 28) + timedelta(days=materialize.CATCH_UP_MAX_DAYS)
     assert materialize._catch_up_end(start, date(2026, 11, 2)) == date(2026, 11, 2)
+
+
+def test_incremental_promotion_ends_at_the_earliest_product_chunk(monkeypatch, tmp_path, capsys):
+    from dataclasses import replace
+    from lynchpin.cli import materialize
+    from lynchpin.materializers import ConvergencePlanner, ConvergenceRequest
+    from lynchpin.materializers.catalog import PRODUCT_CATALOG
+
+    start, chunk_end, catch_up_end = date(2025, 12, 1), date(2026, 1, 10), date(2026, 1, 12)
+    steps = ConvergencePlanner(PRODUCT_CATALOG.values()).plan(
+        ConvergenceRequest(("atuin",), (date(2026, 1, 1), catch_up_end))
+    ).steps
+    plan = [replace(step, effective_window=(date(2026, 1, 1), chunk_end)) if step.product == "atuin" else step for step in steps]
+    monkeypatch.setattr(materialize, "_all_history_window", lambda: (start, catch_up_end))
+    monkeypatch.setattr(materialize, "_catch_up_end", lambda _start, end: end)
+    monkeypatch.setattr(materialize, "plan_materializations", lambda **_kwargs: plan)
+    monkeypatch.setattr(materialize, "_bounded_incremental_graph_tail", lambda *_a, **kw: kw["requested_tail_start"])
+    monkeypatch.setattr(materialize, "_align_incremental_product_windows", lambda plan, window, **_kw: plan)
+
+    assert materialize.main(["--all", "--promote", "--history", "incremental", "--plan-json", "--progress", "quiet"]) == 0
+    rendered = json.loads(capsys.readouterr().out)
+    assert all(step["effective_window"] is None or step["effective_window"]["end"] <= chunk_end.isoformat() for step in rendered)
