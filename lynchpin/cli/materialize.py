@@ -301,10 +301,16 @@ def main(argv: list[str] | None = None) -> int:
             if args.promote:
                 incremental_tail_start: date | None = None
                 if args.history == "incremental":
+                    # The replacement domain was resolved from the plan before
+                    # any writer ran; a materializer's reported read lookback
+                    # (ActivityWatch derived spans crossing midnight) is not a
+                    # wider graph replacement.
+                    planned_windows = {step.product: step.window for step in plan}
                     refreshed_windows = [
-                        step.window
+                        window
                         for step in completed_steps
-                        if step.action == "materialize" and step.window is not None
+                        if step.action == "materialize"
+                        and (window := planned_windows.get(getattr(step, "product", None)) or step.window) is not None
                     ]
                     incremental_tail_start = min(
                         (item[0] for item in refreshed_windows),
