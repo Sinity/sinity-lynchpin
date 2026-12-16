@@ -57,6 +57,13 @@ Freshness validation resolves file identities and high-water timestamps from
 the same captured inputs during an operation. After that snapshot closes,
 validation compares against live inputs again.
 Standalone product nodes retain that context through post-build verification.
+A materialization run cuts its continuously written sources when it prepares,
+before planning: the live ActivityWatch database through SQLite's online
+backup, and the keylog and IRC day files as append-only prefixes with a fixed
+roster. Planning, writers, verification and publication all read that cut, and
+age contracts such as GitHub context's network TTL are judged at the cut time,
+so writes after preparation belong to the next run instead of marking this
+run's products stale before it can publish them.
 Phone event reads freeze the day-file roster and verified append-only prefixes;
 health coverage audits those captured inputs during promotion. Later arrivals
 remain visible to the next operation.
@@ -243,8 +250,12 @@ keeps title-use fact replacements in one SQLite transaction and can migrate a
 damaged compatibility export from its retained facts.
 Explicit recovery uses `repair_activitywatch_index` for the owner-database day
 index and `recompute_activity_products` for dependent historical products.
-`repair_git_facts -- <start> <end>` rebuilds commit and file-change artifacts
-from Git before their projection is promoted. Recovery retains the previous
+`repair_git_facts -- --start <start> --end <end>` rebuilds the commit,
+file-change and symbol-change artifacts from Git before their projection is
+promoted. `migrate_google_takeout -- preview|apply` is the explicit Takeout
+carrier rebuild: it stages the typed products and Gmail carrier, publishes
+them only if every published Gmail message and each product's rows and date
+coverage survive, and writes a receipt under the local repairs root. Recovery retains the previous
 serving substrate and does not derive rich typed facts from graph nodes.
 The explicit `repair_webhistory_base` operation calls the existing merge with
 `--merge-only --output <candidate>`: it reads every retained canonical segment,

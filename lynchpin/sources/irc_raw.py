@@ -43,6 +43,7 @@ __all__ = [
     "irc_manifest_path",
     "iter_messages",
     "iter_raw_messages",
+    "irc_log_files",
     "iter_messages_in_range",
     "extract_sessions",
     "normalize_nick",
@@ -489,25 +490,49 @@ def iter_messages(
     yield from iter_raw_messages(channel=channel, root=root)
 
 
+def irc_log_files(root: Optional[Path] = None) -> tuple[Path, ...]:
+    """Raw WeeChat log files; within an operation, the set pinned at its cut.
+
+    WeeChat appends to the current day's log, so every member is pinned as
+    append-only: a reader sees each file up to its length at preparation and
+    files created afterwards belong to the next run.
+    """
+    base = root or irc_raw_root()
+    if not base.is_dir():
+        return ()
+    from ..core.input_snapshot import current_input_snapshot, pinned_collection
+
+    snapshot = current_input_snapshot()
+    # An empty collection at the root records that its channel set was cut.
+    prepared = snapshot is not None and pinned_collection(base) is not None
+    files: list[Path] = []
+    for channel in irc_channels(root=base):
+        channel_dir = base / channel
+        paths = pinned_collection(channel_dir) if snapshot is not None else None
+        if paths is None:
+            if prepared:
+                continue
+            paths = tuple(sorted(
+                path for path in channel_dir.iterdir() if path.name.endswith(".log") and path.is_file()
+            ))
+            if snapshot is not None:
+                paths = snapshot.pin_collection(channel_dir, paths, append_only=paths)
+        files.extend(paths)
+    if snapshot is not None and not prepared:
+        snapshot.pin_collection(base, ())
+    return tuple(files)
+
+
 def iter_raw_messages(
     *,
     channel: Optional[str] = None,
     root: Optional[Path] = None,
 ) -> Iterator[IRCRawMessage]:
     """Yield parsed IRC messages directly from raw WeeChat log files."""
-    base = root or irc_raw_root()
-    if not base.exists():
-        return
-
-    channels_to_read = [channel] if channel else irc_channels(root=base)
-    for ch in channels_to_read:
-        ch_dir = base / ch
-        if not ch_dir.is_dir():
+    for log_file in irc_log_files(root):
+        if channel is not None and log_file.parent.name != channel:
             continue
-        for log_file in sorted(ch_dir.iterdir()):
-            if not log_file.suffix == ".log" and not log_file.name.endswith(".log"):
-                continue
-            yield from _parse_weechat_file(log_file, channel=ch)
+        yield from _parse_weechat_file(log_file, channel=log_file.parent.name)
 
 
 def _iter_materialized_messages(
@@ -540,7 +565,9 @@ def _iter_materialized_messages(
 
 
 def _parse_weechat_file(path: Path, *, channel: str) -> Iterator[IRCRawMessage]:
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
+    from ..core.input_snapshot import read_input_path
+
+    with read_input_path(path).open("r", encoding="utf-8", errors="replace") as fh:
         for line_no, raw in enumerate(fh, 1):
             line = raw.rstrip("\n").rstrip("\r")
             match = _WEE_CHAT_LINE_RE.match(line)

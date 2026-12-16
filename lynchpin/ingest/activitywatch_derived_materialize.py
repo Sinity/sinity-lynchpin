@@ -79,10 +79,7 @@ def materialize_activitywatch_derived(
             snapshot.capture((canonical_activitywatch_events_path(),
                               canonical_activitywatch_events_path().with_suffix(".manifest.json")))
         snapshot.capture((get_config().sleep_jsonl, canonical_atuin_history_path()))
-        keyboard = tuple(keylog.log_files(ensure=False))
-        open_dates = {snapshot.observed_at.date().isoformat(), datetime.now(UTC).date().isoformat()}
-        open_keyboard = tuple(path for path in keyboard if path.stem in open_dates)
-        snapshot.pin_collection(keylog._logs_root(), keyboard, append_only=open_keyboard)
+        keylog.pin_keylog_logs()
         return _materialize_activitywatch_derived(start=start, end=end, root=root, chunk_days=chunk_days)
 
 

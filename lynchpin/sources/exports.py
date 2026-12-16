@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from .exports_dendron import DendronNote, iter_dendron_notes
 from .exports_goodreads import GoodreadsBook, iter_goodreads_books, summarize_goodreads_library
 from .exports_messenger import (
     MessengerDayActivity,
@@ -35,7 +34,6 @@ from .exports_wykop import (
 )
 
 __all__ = [
-    "DendronNote",
     "GoodreadsBook",
     "MessengerDayActivity",
     "MessengerMessage",
@@ -49,7 +47,6 @@ __all__ = [
     "WykopLinkComment",
     "daily_messenger_activity",
     "daily_raindrop_activity",
-    "iter_dendron_notes",
     "iter_fbmessenger_messages",
     "iter_fbmessenger_threads",
     "iter_goodreads_books",

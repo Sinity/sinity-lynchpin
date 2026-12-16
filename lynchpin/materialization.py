@@ -34,6 +34,7 @@ from time import monotonic
 from .core.cache import file_signature, files_signature, input_versions, manifest_versions_current
 from .core.config import LynchpinConfig, get_config
 from .core.errors import MaterializationError, SourceUnavailableError
+from .core.input_snapshot import reference_time
 from .core.parse import iter_dates
 from .core.primitives import logical_date
 from .core.source_contracts import (
@@ -427,6 +428,25 @@ def _singleflight_read_convergence(
     return result
 
 
+def prepare_live_source_cut() -> None:
+    """Pin continuously written owner inputs at the current operation's cut.
+
+    A run reads, verifies and publishes one state of each live source. Inputs
+    written after preparation belong to the next run instead of marking the
+    run's own products stale before it can publish them.
+    """
+    from .core.input_snapshot import current_input_snapshot
+    from .sources.activitywatch_raw import pin_live_activitywatch_database
+    from .sources.irc_raw import irc_log_files
+    from .sources.keylog import pin_keylog_logs
+
+    if current_input_snapshot() is None:
+        raise RuntimeError("live sources can only be cut inside an input snapshot")
+    pin_live_activitywatch_database()
+    pin_keylog_logs()
+    irc_log_files()
+
+
 def audit_materialization(
     *,
     cfg: LynchpinConfig | None = None,
@@ -459,7 +479,6 @@ def _dataset_builders() -> dict[str, Any]:
         "title_metadata": _title_metadata_dataset,
         "activity_content": _activity_content_dataset,
         "atuin": _atuin_dataset,
-        "dendron": _dendron_dataset,
         "substack": _substack_dataset,
         "evidence_graph_substrate": _git_substrate_dataset,
         "github_context": _github_context_dataset,
@@ -2133,18 +2152,6 @@ def _clipboard_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
     )
 
 
-def _dendron_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
-    return _raw_source_dataset(
-        cfg,
-        name="dendron",
-        raw_roots=(cfg.dendron_root,),
-        authority="knowledgebase/Dendron markdown notes",
-        query_surface="lynchpin.sources.exports_dendron",
-        materialization_hint="edit knowledgebase notes; Lynchpin reads the note tree directly",
-        row_count=_count_files(cfg.dendron_root, suffixes=(".md",)),
-    )
-
-
 def _substack_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
     path = substack_path()
     manifest = substack_manifest_path()
@@ -2605,7 +2612,9 @@ def _github_context_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
     materialized_at = _datetime_from_iso(meta.get("materialized_at"))
     age_current = (
         materialized_at is not None
-        and (datetime.now(timezone.utc) - materialized_at.astimezone(timezone.utc)).total_seconds() <= max_age
+        # An operation judges the age at its preparation cut, so a product it
+        # refreshed stays current through its own verification and promotion.
+        and (reference_time() - materialized_at.astimezone(timezone.utc)).total_seconds() <= max_age
     )
     if ready and not schema_current:
         status: Status = "partial"

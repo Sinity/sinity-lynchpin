@@ -1,14 +1,26 @@
 """Development run history: xtask checks and tests recorded by devkit.
 
 Devkit writes every project's runs (`cargo xtask check`, `test`, `compile` ...)
-into one store, `~/.local/state/devkit/history.db`, tables `runs`, `stages` and
-`tests`. Rows carry their project and checkout. Devkit records no per-run
-resource or pressure samples, so those fields are always None here.
+into one store, `$XDG_STATE_HOME/devkit/runs.db`. Its tables are its interface:
+
+- `runs`: one row per run with its project, checkout, command, JSON `args`,
+  Git observation and status (`running`, `passed`, `failed`). A `running` row
+  whose process is gone, or whose machine has booted since, was interrupted.
+- `stages`: each run's stage durations, in order.
+- `test_sets`: each run's passed, ignored and filtered tests as one zstd frame
+  of LEB128-encoded entries over interned `test_binaries` / `test_names` IDs.
+- `test_results`: each run's failed, flaky and skipped tests as rows.
+
+Filtered tests were not executed and are not reported as results; ignored
+tests are reported as ``skipped``. Devkit records no per-run resource or
+pressure samples, so those fields are always None here.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from compression import zstd
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,9 +28,12 @@ from typing import Any, Iterator
 
 from lynchpin.core.config import get_config
 
-_SETTLED_STATUSES = frozenset({"success", "failed", "cancelled"})
+_SETTLED_STATUSES = frozenset({"success", "failed", "cancelled", "interrupted"})
 #: devkit status -> the status vocabulary Lynchpin consumers use.
 _STATUS = {"passed": "success", "failed": "failed", "running": "running"}
+#: `test_sets` status byte -> reported test status; filtered tests (2) did not run.
+_SET_STATUS = {0: "passed", 1: "skipped"}
+_SET_STATUS_COUNT = 3
 
 
 @dataclass(frozen=True)
@@ -188,7 +203,8 @@ def iter_invocations(
     try:
         sql = f"""
             SELECT id, project, checkout, command, args, head, dirty, host,
-                   started_ms, duration_ms, status
+                   started_ms, duration_ms, status, observation_error,
+                   pid, boot_id, process_start
             FROM runs {where}
             ORDER BY started_ms, id
         """
@@ -239,33 +255,137 @@ def iter_test_results(
     end: datetime | None = None,
     source_prefix: str = "xtask",
 ) -> Iterator[XtaskTestResult]:
+    """Each run's executed tests: its decoded test set, then its result rows.
+
+    Runs are read one at a time; binary and test names are looked up per run
+    and kept, since each is interned once in the store.
+    """
     where, params = _window("r.started_ms", start, end)
     conn = _connect(path)
+    names = _Names(conn)
     try:
         sql = f"""
-            SELECT t.rowid AS id, t.run, t.binary, t.name, t.status, t.duration_ms
-            FROM tests t JOIN runs r ON r.id = t.run
+            SELECT r.id, s.tests
+            FROM runs r LEFT JOIN test_sets s ON s.run = r.id
             {where}
-            ORDER BY r.started_ms, t.rowid
+            ORDER BY r.started_ms, r.id
         """
-        for row in conn.execute(sql, params):
-            yield XtaskTestResult(
-                source_id=f"{source_prefix}:test:{row['id']}",
-                invocation_source_id=f"{source_prefix}:{row['run']}",
-                test_name=str(row["name"]),
-                package=str(row["binary"]) if row["binary"] else None,
-                status=str(row["status"]),
-                duration_s=row["duration_ms"] / 1000.0,
-            )
+        for run_id, blob in conn.execute(sql, params):
+            invocation = f"{source_prefix}:{run_id}"
+            if blob is not None:
+                entries = [entry for entry in decode_test_set(blob) if entry[2] in _SET_STATUS]
+                names.load(binaries={e[0] for e in entries}, tests={e[1] for e in entries})
+                for binary, name, status, duration_ms in entries:
+                    yield XtaskTestResult(
+                        source_id=f"{source_prefix}:test:{run_id}:set:{binary}:{name}",
+                        invocation_source_id=invocation,
+                        test_name=names.test(name),
+                        package=names.binary(binary),
+                        status=_SET_STATUS[status],
+                        duration_s=duration_ms / 1000.0,
+                    )
+            rows = conn.execute(
+                """
+                SELECT t.rowid AS id, b.binary, n.name, t.status, t.duration_ms
+                FROM test_results t
+                JOIN test_binaries b ON b.id = t.binary
+                JOIN test_names n ON n.id = t.name
+                WHERE t.run = ?
+                ORDER BY t.rowid
+                """,
+                (run_id,),
+            ).fetchall()
+            for row in rows:
+                yield XtaskTestResult(
+                    source_id=f"{source_prefix}:test:{run_id}:row:{row['id']}",
+                    invocation_source_id=invocation,
+                    test_name=str(row["name"]),
+                    package=str(row["binary"]),
+                    status=str(row["status"]),
+                    duration_s=row["duration_ms"] / 1000.0,
+                )
     finally:
         conn.close()
+
+
+def decode_test_set(blob: bytes) -> list[tuple[int, int, int, int]]:
+    """Decode one `test_sets.tests` frame into (binary ID, name ID, status, ms).
+
+    Each entry is the binary ID's increase over the previous entry, the name
+    ID (its increase when the binary is unchanged, otherwise absolute), a
+    status byte and the duration, the numbers as LEB128 unsigned varints.
+    """
+    raw = zstd.decompress(blob)
+    out: list[tuple[int, int, int, int]] = []
+    at = 0
+    binary = name = 0
+    while at < len(raw):
+        binary_step, at = _read_varint(raw, at)
+        name_step, at = _read_varint(raw, at)
+        if at >= len(raw) or raw[at] >= _SET_STATUS_COUNT:
+            raise ValueError("devkit test set has a truncated entry or unknown status")
+        status = raw[at]
+        duration_ms, at = _read_varint(raw, at + 1)
+        if binary_step:
+            name = 0
+        binary += binary_step
+        name += name_step
+        out.append((binary, name, status, duration_ms))
+    return out
+
+
+def _read_varint(raw: bytes, at: int) -> tuple[int, int]:
+    value = shift = 0
+    while at < len(raw) and shift < 64:
+        byte = raw[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, at
+        shift += 7
+    raise ValueError("devkit test set has a truncated varint")
+
+
+class _Names:
+    """Interned binary and test names, fetched as runs need them."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+        self._binaries: dict[int, str] = {}
+        self._tests: dict[int, str] = {}
+
+    def load(self, *, binaries: set[int], tests: set[int]) -> None:
+        self._fetch("test_binaries", "binary", binaries - self._binaries.keys(), self._binaries)
+        self._fetch("test_names", "name", tests - self._tests.keys(), self._tests)
+
+    def _fetch(self, table: str, column: str, ids: set[int], into: dict[int, str]) -> None:
+        if not ids:
+            return
+        sql = f"SELECT id, {column} FROM {table} WHERE id IN (SELECT value FROM json_each(?))"
+        for row_id, value in self._conn.execute(sql, (json.dumps(sorted(ids)),)):
+            into[row_id] = str(value)
+        missing = ids - into.keys()
+        if missing:
+            raise ValueError(f"devkit test set names unknown {table} IDs {sorted(missing)[:5]}")
+
+    def binary(self, binary_id: int) -> str:
+        return self._binaries[binary_id]
+
+    def test(self, name_id: int) -> str:
+        return self._tests[name_id]
 
 
 def _row_to_invocation(row: sqlite3.Row, *, source_prefix: str) -> XtaskInvocation:
     started = _from_ms(row["started_ms"])
     duration = row["duration_ms"] / 1000.0 if row["duration_ms"] is not None else None
-    args = str(row["args"] or "").split()
+    args_json = str(row["args"] or "[]")
+    args = [str(arg) for arg in json.loads(args_json)]
     checkout = str(row["checkout"])
+    status = str(row["status"])
+    if status == "running" and _interrupted(row["boot_id"], row["pid"], row["process_start"]):
+        status = "interrupted"
+    # A missing dirty marker says nothing when the checkout could not be read.
+    observed = row["observation_error"] is None
     return XtaskInvocation(
         source_id=f"{source_prefix}:{row['id']}",
         command=(str(row["command"]), *args),
@@ -274,16 +394,46 @@ def _row_to_invocation(row: sqlite3.Row, *, source_prefix: str) -> XtaskInvocati
         ended_at=_from_ms(row["started_ms"] + row["duration_ms"]) if duration is not None else None,
         duration_s=duration,
         exit_code=None,
-        status=_STATUS.get(str(row["status"]), str(row["status"])),
+        status=_STATUS.get(status, status),
         host=str(row["host"] or ""),
         project=str(row["project"]),
         git_commit=str(row["head"]) if row["head"] else None,
-        git_dirty=bool(row["dirty"]) if row["dirty"] is not None else None,
+        git_dirty=(row["dirty"] is not None) if observed else None,
         live_stage=None,
-        args_json="[]",
+        args_json=args_json,
         workspace_root=checkout,
         workspace_name=Path(checkout).name,
     )
+
+
+def _interrupted(boot: str | None, pid: int | None, started: int | None) -> bool:
+    """Devkit's reading of a `running` row: its machine has booted since, its
+    process is gone, or its pid now names a process that started later."""
+    current_boot = _boot_id()
+    if boot is not None and current_boot is not None and boot != current_boot:
+        return True
+    start = _process_start(pid)
+    if start is None:
+        return True
+    return started is not None and started != start
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return None
+
+
+def _process_start(pid: int | None) -> int | None:
+    """Field 22 of `/proc/<pid>/stat`; the command name before it may hold spaces."""
+    if not pid or pid <= 0:
+        return None
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return int(stat[stat.rindex(")") + 1 :].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _ms(value: datetime) -> int:
@@ -300,6 +450,7 @@ __all__ = [
     "XtaskInvocation",
     "XtaskStageTiming",
     "XtaskTestResult",
+    "decode_test_set",
     "iter_all_invocations",
     "iter_all_stage_timings",
     "iter_all_test_results",

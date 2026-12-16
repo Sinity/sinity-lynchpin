@@ -146,7 +146,6 @@ files = [
     "lynchpin/sources/activitywatch.py",
     "lynchpin/sources/clipboard.py",
     "lynchpin/sources/exports.py",
-    "lynchpin/sources/exports_dendron.py",
     "lynchpin/sources/exports_goodreads.py",
     "lynchpin/sources/exports_messenger.py",
     "lynchpin/sources/exports_raindrop.py",

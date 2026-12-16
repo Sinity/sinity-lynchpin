@@ -207,7 +207,7 @@ def test_coverage_bounds_audits_materialization_once(monkeypatch, tmp_path) -> N
 
 
 def test_mtime_date_walks_directory_for_newest_entry(tmp_path) -> None:
-    """Directory roots (asciinema, keylog, dendron, …) need newest
+    """Directory roots (asciinema, keylog, …) need newest
     contained file's mtime, not the directory's own — the directory mtime
     only changes on entry add/delete, not on in-place file updates.
     """

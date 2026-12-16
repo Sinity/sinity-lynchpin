@@ -114,9 +114,28 @@ result = "json"
 cache = "none"
 timeout_seconds = 7200
 
+[operations.migrate_google_takeout]
+description = "Preview, or apply with preservation checks, the explicit Google Takeout typed-product and Gmail carrier rebuild"
+exec = ["python", "-m", "lynchpin.ingest.google_takeout_migrate"]
+# Pass `-- preview` or `-- apply`; apply reads every archive (the Gmail
+# carrier decodes every mbox member) and publishes only a preserving generation.
+arguments = "required"
+pool = "bulk"
+result = "json"
+cache = "none"
+timeout_seconds = 14400
+
+[operations.refresh_personal_reports]
+description = "Regenerate the personal cross-source reports (anomaly, life phase, productivity, substance, burnout) over the rolling 90-day window"
+exec = ["python", "-m", "lynchpin.analysis", "materialize-personal-reports"]
+pool = "bulk"
+result = "exit"
+cache = "none"
+timeout_seconds = 3600
+
 [operations.repair_git_facts]
-description = "Recompute commit and file-change artifacts from owner Git histories for explicit start/end dates"
-exec = ["python", "-c", "import sys; from datetime import date; from lynchpin.analysis.active.git_facts import run_active_git_facts; run_active_git_facts('active_commit_facts.json', 'active_file_change_facts.json', start=date.fromisoformat(sys.argv[1]), end=date.fromisoformat(sys.argv[2]))"]
+description = "Recompute commit, file-change and symbol-change artifacts from owner Git histories; pass -- --start YYYY-MM-DD --end YYYY-MM-DD"
+exec = ["python", "-m", "lynchpin.analysis", "materialize-current-state", "--up-to", "active_symbol_changes"]
 arguments = "required"
 pool = "bulk"
 result = "exit"

@@ -856,7 +856,7 @@ def test_keyboard_capture_handles_rollover_after_operation_start(monkeypatch, tm
     monkeypatch.setattr(terminal, "canonical_atuin_history_path", lambda: tmp_path / "shell")
     monkeypatch.setattr(mod, "activitywatch_event_index_manifest_path", lambda: tmp_path / "index")
     monkeypatch.setattr(mod, "canonical_activitywatch_events_path", lambda: tmp_path / "events")
-    monkeypatch.setattr(mod, "datetime", SimpleNamespace(now=lambda tz: datetime(2020, 1, 2, tzinfo=timezone.utc)))
+    monkeypatch.setattr(keylog, "datetime", SimpleNamespace(now=lambda tz: datetime(2020, 1, 2, tzinfo=timezone.utc)))
     copy, prefix = module.clone_file, module._copy_prefix
     def append(source):
         with source.open("ab") as stream:

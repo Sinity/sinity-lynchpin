@@ -535,6 +535,7 @@ def _machine_promotion_staleness(*, max_lag_hours: float = 24.0, window: tuple[d
 
 
 def _xtask_history_source() -> SourceReadiness:
+    from contextlib import closing
     from sqlite3 import connect as sqlite_connect
 
     from ..sources.xtask_history import xtask_history_path
@@ -550,13 +551,14 @@ def _xtask_history_source() -> SourceReadiness:
 
     invocation_count = 0
     stage_count = 0
-    test_count = 0
+    test_set_count = 0
+    test_row_count = 0
     workspace_count = 0
     first_seen: date | None = None
     last_seen: date | None = None
     caveats: list[str] = []
     try:
-        with sqlite_connect(path) as conn:
+        with closing(sqlite_connect(f"file:{path}?mode=ro", uri=True)) as conn:
             inv, first_raw, last_raw, workspaces = conn.execute(
                 "SELECT COUNT(*),"
                 " strftime('%Y-%m-%d', MIN(started_ms) / 1000, 'unixepoch'),"
@@ -565,7 +567,8 @@ def _xtask_history_source() -> SourceReadiness:
             ).fetchone()
             invocation_count = int(inv or 0)
             stage_count = _sqlite_count(conn, "stages")
-            test_count = _sqlite_count(conn, "tests")
+            test_set_count = _sqlite_count(conn, "test_sets")
+            test_row_count = _sqlite_count(conn, "test_results")
             first_seen = _iso_date(first_raw)
             last_seen = _iso_date(last_raw)
             workspace_count = int(workspaces or 0)
@@ -575,7 +578,8 @@ def _xtask_history_source() -> SourceReadiness:
     status: ReadinessStatus = "available" if invocation_count else "partial"
     reason = (
         f"{invocation_count} runs across {workspace_count} checkout(s), "
-        f"{stage_count} stages, {test_count} test results"
+        f"{stage_count} stages, {test_set_count} runs with test sets, "
+        f"{test_row_count} failed, flaky or skipped test results"
     )
     if invocation_count == 0:
         reason = "the devkit run history store is present but contains no runs"

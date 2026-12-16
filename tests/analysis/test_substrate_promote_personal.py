@@ -241,7 +241,7 @@ def test_promote_personal_sources_translates_operator_day_window(monkeypatch) ->
 
 
 @pytest.mark.parametrize("overlap", [True, False])
-def test_spotify_promotion_keeps_export_tail_unavailable(monkeypatch, overlap) -> None:
+def test_spotify_promotion_reports_export_bounded_coverage(monkeypatch, overlap) -> None:
     from lynchpin.analysis.active.substrate_promote_personal import promote_personal_sources
     from lynchpin.substrate.source_status import SOURCE_SPOTIFY_DAILY, SourceSelection
 
@@ -263,14 +263,16 @@ def test_spotify_promotion_keeps_export_tail_unavailable(monkeypatch, overlap) -
         counts=counts, selection=SourceSelection.from_collection({SOURCE_SPOTIFY_DAILY}),
     )
     status = statuses[0]
-    assert (status["window_start"], status["window_end"]) == requested
     if overlap:
+        # The export's own bound is its coverage: the status claims only it.
+        assert (status["window_start"], status["window_end"]) == clipped
         assert ensured == [clipped]
         assert reads == [{"start": clipped[0], "end": clipped[1], "ensure": False}]
-        assert status["status"] == "partial"
+        assert status["status"] == "ok"
         assert status["row_count"] == 1
-        assert "outside dates are unavailable" in status["reason"]
+        assert "not observed" in status["reason"]
     else:
+        assert (status["window_start"], status["window_end"]) == requested
         assert ensured == reads == []
         assert status["status"] == "unavailable"
         assert status["row_count"] is None

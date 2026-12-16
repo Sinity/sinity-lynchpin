@@ -335,29 +335,22 @@ def _add_machine_analysis_steps(
     ]
 
 
-def _add_personal_analysis_steps(
-    dag: DAG,
-    *,
-    start: date | None = None,
-    end: date | None = None,
-) -> list[str]:
+def personal_reports_dag(*, start: date | None = None, end: date | None = None) -> DAG:
+    """Build the personal cross-source report DAG over a rolling 90-day window.
+
+    These are the reports ``lynchpin_personal action=reports`` serves. They
+    read canonical products and write analysis artifacts only.
+    """
     personal_start, personal_end = _rolling_window(start=start, end=end, days=90)
-    dag.add(_step(dag, 'personal_anomaly_crossref', 'write_anomaly_crossref_report', args=(_out('anomaly_crossref.json'),), kwargs={'start': personal_start, 'end': personal_end}, depends_on=[]))
-    dag.add(_step(dag, 'personal_life_phase', 'write_life_phase_report', args=(_out('life_phase_report.json'),), kwargs={'start': personal_start, 'end': personal_end}, depends_on=[]))
-    dag.add(_step(dag, 'personal_productivity_predictors', 'write_productivity_predictors_report', args=(_out('productivity_predictors.json'),), kwargs={'start': personal_start, 'end': personal_end}, depends_on=[]))
-    dag.add(_step(dag, 'personal_substance_health', 'write_substance_health_report', args=(_out('substance_health_report.json'),), kwargs={'start': personal_start, 'end': personal_end}, depends_on=[]))
-    dag.add(_step(dag, 'personal_burnout_warning', 'write_burnout_warning_report', args=(_out('burnout_warning.json'),), kwargs={'start': personal_start, 'end': personal_end}, depends_on=[]))
+    window = {'start': personal_start, 'end': personal_end}
+    dag = DAG("personal-reports")
+    dag.add(_step(dag, 'personal_anomaly_crossref', 'write_anomaly_crossref_report', args=(_out('anomaly_crossref.json'),), kwargs=window, depends_on=[]))
+    dag.add(_step(dag, 'personal_life_phase', 'write_life_phase_report', args=(_out('life_phase_report.json'),), kwargs=window, depends_on=[]))
+    dag.add(_step(dag, 'personal_productivity_predictors', 'write_productivity_predictors_report', args=(_out('productivity_predictors.json'),), kwargs=window, depends_on=[]))
+    dag.add(_step(dag, 'personal_substance_health', 'write_substance_health_report', args=(_out('substance_health_report.json'),), kwargs=window, depends_on=[]))
+    dag.add(_step(dag, 'personal_burnout_warning', 'write_burnout_warning_report', args=(_out('burnout_warning.json'),), kwargs=window, depends_on=[]))
     dag.add(_step(dag, 'personal_quota_advisory', 'write_quota_advisory', args=(_out('quota_advisory.json'),), kwargs={}, depends_on=[]))
-    dag.add(_step(dag, 'personal_operator_day', '_promote_operator_day', args=(), kwargs={'start': start, 'end': end}, depends_on=[]))
-    return [
-        "personal_anomaly_crossref",
-        "personal_life_phase",
-        "personal_productivity_predictors",
-        "personal_substance_health",
-        "personal_burnout_warning",
-        "personal_quota_advisory",
-        "personal_operator_day",
-    ]
+    return dag
 
 
 def _code_version() -> str:

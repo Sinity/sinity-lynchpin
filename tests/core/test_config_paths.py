@@ -57,7 +57,7 @@ def test_generated_roots_default_to_repo_local_dotfolder(monkeypatch, tmp_path: 
 
     assert cfg.knowledgebase_root == repo_root / ".lynchpin/generated"
     assert cfg.repo_artefacts_root == repo_root / ".lynchpin/generated"
-    assert cfg.analysis_output_dir == cfg.data_root / "project/shared/analysis/lynchpin"
+    assert cfg.analysis_output_dir == cfg.data_root / "report/shared/analysis/lynchpin"
     assert cfg.baseline_dir == repo_root / ".lynchpin/generated/baseline/latest"
     assert cfg.velocity_output == repo_root / ".lynchpin/generated/meta/velocity.html"
     assert cfg.cache_dir == repo_root / ".lynchpin/cache/lynchpin"

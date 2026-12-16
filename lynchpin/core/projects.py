@@ -136,7 +136,7 @@ ALL_PROJECTS: dict[str, ProjectEntry] = {
     "polylogue-sinex-common": ProjectEntry("polylogue-sinex-common", None, "ai", True, (".rs",), classify_rust_simple),
     "intercept-bounce": ProjectEntry("intercept-bounce", "/realm/project/intercept-bounce/repo", "ai", True, (".rs",), classify_rust_simple),
     "scribe-tap": ProjectEntry("scribe-tap", "/realm/project/scribe-tap/repo", "ai", True, (".c", ".h", ".py"), classify_rust_simple),
-    "knowledgebase": ProjectEntry("knowledgebase", "/realm/project/knowledge-system/history/vault-repository", "ai", False, (), classify_knowledgebase),
+    "knowledgebase": ProjectEntry("knowledgebase", "/realm/personal/knowledge/history/vault-repository", "ai", False, (), classify_knowledgebase),
     # Archived histories; "@owner/..." resolves beside the owner's checkout.
     "sinex-target-vision": ProjectEntry("sinex-target-vision", "@sinex/history/sinex-target-vision/repo", "ai", True, (".rs", ".py", ".md"), classify_rust_simple),
     "knowledge-extract": ProjectEntry("knowledge-extract", "knowledge-extract", "ai", False, (".py",), classify_rust_simple),

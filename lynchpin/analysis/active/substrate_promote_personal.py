@@ -270,17 +270,20 @@ def promote_personal_sources(
                     counts["spotify_daily"] = promote_spotify_daily_rows(
                         conn, refresh_id=refresh_id, rows=spotify_rows,
                     )
+                # Spotify is an export: its coverage ends where the export
+                # does. That bound is the source's coverage, recorded as the
+                # status window, not a degraded promotion.
                 clipped = spotify_window != (window_start, window_end)
                 record_source_status(
                     conn, refresh_id=refresh_id, source=SOURCE_SPOTIFY_DAILY,
-                    status="partial" if clipped else ("ok" if spotify_rows else "empty"),
+                    status="ok" if spotify_rows else "empty",
                     reason=(
-                        f"Spotify evidence covers only [{spotify_window[0]}, {spotify_window[1]}) "
-                        f"of requested [{window_start}, {window_end}); outside dates are unavailable"
+                        f"Spotify export covers [{spotify_window[0]}, {spotify_window[1]}) "
+                        f"of requested [{window_start}, {window_end}); dates outside the export are not observed"
                         if clipped else (None if spotify_rows else "no Spotify streams in window")
                     ),
                     row_count=counts["spotify_daily"] if spotify_rows else 0,
-                    window_start=window_start, window_end=window_end,
+                    window_start=spotify_window[0], window_end=spotify_window[1],
                 )
         except Exception as exc:
             log.warning(

@@ -82,7 +82,6 @@ class LynchpinConfig:
     screenshot_root: Path
     keylog_root: Path
     cache_dir: Path
-    dendron_root: Path
     raindrop_dir: Path
     raindrop_csv: Optional[Path]
     substack_root: Path
@@ -142,7 +141,6 @@ class LynchpinConfig:
             "substack": self.substack_root.exists(),
             "wykop": self.wykop_root.exists(),
             "themotte": self.themotte_root.exists(),
-            "dendron": self.dendron_root.exists(),
             "samsung_gdpr_cloud": self.samsung_gdpr_cloud_dir.exists(),
             "clipboard": self.clipboard_live_file.exists() or any(path.exists() for path in self.clipboard_export_files),
             "irc": self.irc_root.exists(),
@@ -220,7 +218,7 @@ class LynchpinConfig:
             os.environ.get("LYNCHPIN_ARTEFACT_CATALOG"), registry_root / "artefact_catalog.json"
         )
         analysis_output_dir = _non_legacy_generated_path(
-            os.environ.get("LYNCHPIN_ANALYSIS_OUTPUT_DIR"), data_root / "project/shared/analysis/lynchpin"
+            os.environ.get("LYNCHPIN_ANALYSIS_OUTPUT_DIR"), data_root / "report/shared/analysis/lynchpin"
         )
         session_ledger_output = _non_legacy_generated_path(
             os.environ.get("LYNCHPIN_SESSION_LEDGER_OUTPUT"),
@@ -286,7 +284,6 @@ class LynchpinConfig:
         keylog_root = Path(os.environ.get("LYNCHPIN_KEYLOG_ROOT") or capture_default("keylog"))
 
         cache_dir = Path(os.environ.get("LYNCHPIN_CACHE_DIR", local_root / "cache/lynchpin"))
-        dendron_root = Path(os.environ.get("LYNCHPIN_DENDRON_ROOT") or project_path("knowledgebase"))
 
         raindrop_dir = Path(os.environ.get("LYNCHPIN_RAINDROP_DIR", data_root / "account/raindrop/raw"))
         raindrop_csv = _resolve_raindrop_csv(os.environ.get("LYNCHPIN_RAINDROP_CSV"), raindrop_dir)
@@ -421,7 +418,7 @@ class LynchpinConfig:
             fbmessenger_gdpr_root=fbmessenger_gdpr_root, fbmessenger_db=fbmessenger_db,
             asciinema_root=asciinema_root, audio_root=audio_root,
             screenshot_root=screenshot_root, keylog_root=keylog_root,
-            cache_dir=cache_dir, dendron_root=dendron_root,
+            cache_dir=cache_dir,
             raindrop_dir=raindrop_dir, raindrop_csv=raindrop_csv,
             substack_root=substack_root, substack_downloader=substack_downloader,
             goodreads_library=goodreads_library, wykop_root=wykop_root,
@@ -543,7 +540,7 @@ def _resolve_xtask_history_db(env_value: str | None) -> Path:
     if env_value:
         return Path(env_value).expanduser()
     state = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser()
-    return state / "devkit/history.db"
+    return state / "devkit/runs.db"
 
 
 def _resolve_fbmessenger_db(*candidates: Path) -> str:

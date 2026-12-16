@@ -98,6 +98,26 @@ def _logs_root() -> Path:
     return get_config().keylog_root / "logs"
 
 
+def pin_keylog_logs() -> None:
+    """Cut the keylog day files for the current operation.
+
+    The tap appends to the current UTC day's file (and may still flush the
+    previous one around midnight); those are pinned at their length, every
+    other day file must stay unchanged.
+    """
+    from ..core.input_snapshot import current_input_snapshot
+
+    snapshot = current_input_snapshot()
+    if snapshot is None:
+        return
+    keyboard = tuple(log_files(ensure=False))
+    observed = snapshot.observed_at.astimezone(UTC).date()
+    # The day may roll over between the cut and this pin.
+    open_dates = {day.isoformat() for day in (observed - timedelta(days=1), observed, datetime.now(UTC).date())}
+    open_keyboard = tuple(path for path in keyboard if path.stem in open_dates)
+    snapshot.pin_collection(_logs_root(), keyboard, append_only=open_keyboard)
+
+
 def _ensure_keylog_materialized(*, start: date | None = None, end: date | None = None) -> None:
     from ..materialization import ensure_materialized
 

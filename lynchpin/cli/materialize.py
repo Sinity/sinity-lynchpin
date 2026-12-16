@@ -122,6 +122,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.history == "incremental" and not (args.all and args.promote):
         parser.error("--history incremental requires --all --promote")
 
+    # One preparation cut bounds every live source for planning, the writers,
+    # verification and publication alike.
+    from ..core.input_snapshot import input_snapshot
+    from ..materialization import prepare_live_source_cut
+
+    with input_snapshot():
+        _progress("cutting live sources at preparation")
+        prepare_live_source_cut()
+        return _materialize(args, parser, window)
+
+
+def _materialize(args: argparse.Namespace, parser: argparse.ArgumentParser, window: tuple[date, date] | None) -> int:
     publication_refresh_id: str | None = None
     if args.promote:
         if args.history in {"all", "incremental"}:
@@ -248,9 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         generation_context = nullcontext()
 
     try:
-        from ..core.input_snapshot import input_snapshot
-
-        with generation_context as generation, input_snapshot():
+        with generation_context as generation:
             if isinstance(generation, CandidateGeneration) and args.history == "incremental":
                 from .substrate_snapshot import _snapshot_refresh_id
 

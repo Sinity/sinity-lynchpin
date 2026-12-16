@@ -282,13 +282,18 @@ def test_old_callable_registry_and_step_fn_apis_are_absent() -> None:
 
 
 def test_production_catalog_and_analysis_plans_are_callable_free() -> None:
-    from lynchpin.analysis.materialize import current_state_dag
+    from lynchpin.analysis.handlers import handler_registry
+    from lynchpin.analysis.materialize import current_state_dag, personal_reports_dag
 
     assert PRODUCT_CATALOG
     assert all(spec.phase and spec.input_generation and spec.output and spec.resources for spec in PRODUCT_CATALOG.values())
-    dag = current_state_dag(start=date(2026, 1, 1), end=date(2026, 1, 2))
-    assert all(not callable(value) for step in dag._steps.values() for value in step.payload.values())
-    assert all(step.handler.startswith("analysis:") for step in dag._steps.values())
+    for dag in (
+        current_state_dag(start=date(2026, 1, 1), end=date(2026, 1, 2)),
+        personal_reports_dag(start=date(2026, 1, 1), end=date(2026, 4, 1)),
+    ):
+        assert all(not callable(value) for step in dag._steps.values() for value in step.payload.values())
+        assert all(step.handler.startswith("analysis:") for step in dag._steps.values())
+        assert all(handler_registry().resolve(step.handler) for step in dag._steps.values())
 
 
 def test_production_plans_are_serializable_and_fully_declared(monkeypatch) -> None:

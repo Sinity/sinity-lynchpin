@@ -30,8 +30,27 @@ def _connect(db_path: Optional[Path] = None, *, timeout: float = 5.0) -> sqlite3
     # Read-only: a read-write connection that closes last checkpoints the
     # owner's WAL into the main file and deletes it, and would create an empty
     # database for a missing path.
+    from ..core.input_snapshot import read_input_path
+
     path = Path(db_path).expanduser() if db_path else get_config().activitywatch_db
+    # Within an operation, the live database reads at its preparation cut.
+    path = read_input_path(path)
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=timeout)
+
+
+def pin_live_activitywatch_database() -> None:
+    """Cut the live ActivityWatch database for the current operation.
+
+    The watcher commits heartbeats every few seconds, so a run that reads the
+    live file sees a moving state and can never record the state it consumed.
+    Archived databases are immutable inputs and are read in place.
+    """
+    from ..core.input_snapshot import current_input_snapshot
+
+    snapshot = current_input_snapshot()
+    database = get_config().activitywatch_db
+    if snapshot is not None and database.is_file():
+        snapshot.capture_sqlite(database)
 
 
 def _candidate_dbs(db_path: Optional[Path] = None) -> tuple[Path, ...]:

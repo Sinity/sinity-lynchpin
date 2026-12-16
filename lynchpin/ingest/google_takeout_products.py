@@ -61,9 +61,14 @@ def google_takeout_products_dir() -> Path:
     return get_config().accounts_root / "google/processed/takeout-products"
 
 
-def materialize_google_takeout_products(*, root: Path | None = None) -> dict[str, Any]:
-    """Write canonical typed Google Takeout rows for supported non-empty products."""
-    output_dir = google_takeout_products_dir()
+def materialize_google_takeout_products(*, root: Path | None = None, output_dir: Path | None = None) -> dict[str, Any]:
+    """Write canonical typed Google Takeout rows for supported non-empty products.
+
+    ``output_dir`` stages a complete generation elsewhere; its manifest still
+    names the canonical paths the generation is published to.
+    """
+    canonical_dir = google_takeout_products_dir()
+    output_dir = output_dir or canonical_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     input_files = google_takeout_input_files(root)
     paths = {
@@ -107,7 +112,7 @@ def materialize_google_takeout_products(*, root: Path | None = None) -> dict[str
             name: {
                 "first_date": bounds[name][0],
                 "last_date": bounds[name][1],
-                "path": str(path),
+                "path": str(canonical_dir / path.name),
                 "row_count": counts[name],
             }
             for name, path in sorted(paths.items())

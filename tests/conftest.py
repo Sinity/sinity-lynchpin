@@ -70,7 +70,6 @@ def isolate_operator_data(
         "LYNCHPIN_ATUIN_DB": root / "atuin.sqlite",
         "LYNCHPIN_CLIPBOARD_LIVE_FILE": root / "clipboard.json",
         "LYNCHPIN_RAW_LOG_FILE": root / "raw-log.md",
-        "LYNCHPIN_DENDRON_ROOT": root / "knowledgebase",
         "LYNCHPIN_SUBSTACK_ROOT": root / "substack",
         "LYNCHPIN_SUBSTACK_DOWNLOADER": root / "substack/sbstck-dl",
         "LYNCHPIN_SINNIX_RUNTIME_INVENTORY_JSON": root / "runtime-inventory.json",

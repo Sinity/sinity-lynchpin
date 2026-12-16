@@ -182,13 +182,6 @@ SOURCE_CONTRACTS: tuple[SourceContract, ...] = (
         materialization_executor=MaterializationExecutor.materializer("atuin"),
     ),
     SourceContract(
-        name="dendron",
-        authority="knowledgebase/Dendron markdown notes",
-        query_surface="lynchpin.sources.exports_dendron",
-        materialization_hint="edit knowledgebase notes; Lynchpin reads the note tree directly",
-        required=False,
-    ),
-    SourceContract(
         name="substack",
         authority="downloaded Substack HTML and Markdown archives",
         query_surface="lynchpin.sources.substack",
@@ -452,7 +445,7 @@ SOURCE_CONTRACTS: tuple[SourceContract, ...] = (
     ),
     SourceContract(
         name="xtask_history",
-        authority="devkit run history store (runs, stages, tests)",
+        authority="devkit run history store (runs, stages, test sets and results)",
         query_surface="lynchpin.sources.xtask_history.iter_invocations",
         materialization_hint="devkit records this live; no Lynchpin materializer",
     ),
@@ -577,11 +570,6 @@ _CONTRACT_CAPABILITIES: dict[str, dict[str, Any]] = {
         "collection_model": "continuous",
         "graph_node_kinds": ("terminal_session", "terminal_pattern"),
         "mcp_tools": ("lynchpin_personal",),
-    },
-    "dendron": {
-        "collection_model": "historical",
-        "graph_node_kinds": (),
-        "caveats": ("settled knowledge notes are background context, not timestamp-dense activity evidence",),
     },
     "evidence_graph_substrate": {
         "collection_model": "stage",
@@ -731,7 +719,7 @@ _CONTRACT_CAPABILITIES: dict[str, dict[str, Any]] = {
             "work_observation_test_result",
         ),
         "caveats": (
-            "Sinex xtask invocation ledger; observational runtime/resource windows, not controlled experiments",
+            "devkit xtask run history across projects; observational run and test outcomes, not controlled experiments",
         ),
     },
     "agentctl": {

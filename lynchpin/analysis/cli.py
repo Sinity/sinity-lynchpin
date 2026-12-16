@@ -70,7 +70,7 @@ from lynchpin.substrate.source_status import SOURCE_MACHINE, SOURCE_MACHINE_EXPE
 from .machine.work_observations import write_work_observation_analysis
 from .personal_interest_fusion import write_personal_interest_trace
 from .projects import cli as projects_cli
-from .materialize import _rolling_window, current_state_dag, machine_analysis_dag
+from .materialize import _rolling_window, current_state_dag, machine_analysis_dag, personal_reports_dag
 from .workflow_mechanics import write_workflow_mechanics_report
 
 ANALYSIS_SPEC = os.path.join(os.path.dirname(__file__), 'analysis_spec.json')
@@ -967,6 +967,23 @@ def _register_misc(app: typer.Typer) -> None:
             up_to=up_to,
             explain_materialization=explain_materialization,
             requested_window=(_parse_date(start), _parse_date(end)),
+        )
+        raise typer.Exit(code=code)
+
+    @app.command("materialize-personal-reports", help="Regenerate the personal cross-source reports served by lynchpin_personal")
+    def _materialize_personal_reports(
+        start: str | None = typer.Option(None, "--start", help="Window start; default 90 days before the end"),
+        end: str | None = typer.Option(None, "--end", help="Window end; default today"),
+        dry_run: bool = typer.Option(False, "--dry-run/", help="Show execution plan without running"),
+        up_to: str | None = typer.Option(None, "--up-to", help="Stop after this step completes"),
+    ) -> None:
+        start_d, end_d = _opt_date(start), _opt_date(end)
+        dag = personal_reports_dag(start=start_d, end=end_d)
+        code = _run_dag(
+            dag,
+            dry_run=dry_run,
+            up_to=up_to,
+            requested_window=_rolling_window(start=start_d, end=end_d, days=90),
         )
         raise typer.Exit(code=code)
 

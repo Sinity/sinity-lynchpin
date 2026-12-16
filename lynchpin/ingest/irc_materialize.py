@@ -13,6 +13,7 @@ from ..core.io import latest_mtime_iso
 from ..core.primitives import logical_date
 from ..sources.irc_raw import (
     irc_events_path,
+    irc_log_files,
     irc_manifest_path,
     irc_raw_root,
     iter_raw_messages,
@@ -167,10 +168,7 @@ def _merge_covered_dates(
 
 
 def irc_input_files(root: Path | None = None) -> tuple[Path, ...]:
-    raw_root = irc_raw_root() if root is None else root
-    if not raw_root.exists():
-        return ()
-    return tuple(sorted(path for path in raw_root.rglob("*.log") if path.is_file()))
+    return tuple(sorted(irc_log_files(irc_raw_root() if root is None else root)))
 
 
 def _main() -> None:
