@@ -258,3 +258,19 @@ def test_test_results_join_the_set_and_the_rows(tmp_path: Path) -> None:
     assert len(set(ids)) == len(ids)
     assert ids[0] == "xtask:live:test:9:set:1:1"
     assert ids[3] == "xtask:live:test:9:row:1"
+
+
+def test_repeated_executions_of_one_test_in_a_run_stay_distinct(tmp_path: Path) -> None:
+    from lynchpin.sources.xtask_history import iter_test_results
+
+    db = _write_devkit_db(tmp_path / "runs.db", run_id=4)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO test_binaries VALUES (1, 'pkg')")
+        conn.execute("INSERT INTO test_names VALUES (1, 'mod::twice')")
+        # The same test executed twice in one run: two entries, two durations.
+        conn.execute("INSERT INTO test_sets VALUES (4, ?)", (_test_set([(1, 1, 0, 100), (1, 1, 0, 160)]),))
+
+    tests = list(iter_test_results(path=db))
+
+    assert [t.duration_s for t in tests] == [0.1, 0.16]
+    assert [t.source_id for t in tests] == ["xtask:test:4:set:1:1", "xtask:test:4:set:1:1:1"]

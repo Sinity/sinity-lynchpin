@@ -185,7 +185,12 @@ cache = "none"
 
 [operations.promote_full_history]
 description = "Materialize and publish the complete history once, e.g. after evidence begins before the published graph"
-exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "all", "--progress", "plain"]
+# The explicit backfill route: every product is rebuilt over its full history
+# (--full lets the ActivityWatch index and ActivityContent rebuild from
+# retained inputs) inside one live-source cut, then the complete graph is
+# published. A separate existing-products promotion cannot pass: live
+# inputs move between runs.
+exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "all", "--full", "--progress", "plain"]
 pool = "bulk"
 result = "exit"
 cache = "none"

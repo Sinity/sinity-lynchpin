@@ -275,9 +275,15 @@ def iter_test_results(
             if blob is not None:
                 entries = [entry for entry in decode_test_set(blob) if entry[2] in _SET_STATUS]
                 names.load(binaries={e[0] for e in entries}, tests={e[1] for e in entries})
+                # A run can execute one test more than once (each execution
+                # is its own entry); later executions carry their ordinal.
+                seen: dict[tuple[int, int], int] = {}
                 for binary, name, status, duration_ms in entries:
+                    occurrence = seen.get((binary, name), 0)
+                    seen[(binary, name)] = occurrence + 1
+                    suffix = f":{occurrence}" if occurrence else ""
                     yield XtaskTestResult(
-                        source_id=f"{source_prefix}:test:{run_id}:set:{binary}:{name}",
+                        source_id=f"{source_prefix}:test:{run_id}:set:{binary}:{name}{suffix}",
                         invocation_source_id=invocation,
                         test_name=names.test(name),
                         package=names.binary(binary),
