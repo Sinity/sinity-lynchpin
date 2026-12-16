@@ -139,6 +139,7 @@ def _materialize(args: argparse.Namespace, parser: argparse.ArgumentParser, wind
         if args.history in {"all", "incremental"}:
             start_d, end_d = _all_history_window()
             if args.history == "incremental":
+                start_d = _incremental_history_start(start_d, _published_graph_start())
                 end_d = min(end_d, logical_date(datetime.now().astimezone()) + timedelta(days=1))
                 end_d = _catch_up_end(start_d, end_d)
             args.start = start_d.isoformat()
@@ -570,6 +571,38 @@ def _bounded_incremental_graph_tail(
         )
     return tail
 
+def _incremental_history_start(evidence_start: date, published_start: date | None) -> date:
+    """Maintenance extends the published history forward, never backwards.
+
+    Evidence that now begins before the published graph is a backfill; until
+    one publishes, this generation claims only the published start onwards.
+    """
+    if published_start is None or published_start <= evidence_start:
+        return evidence_start
+    _progress(
+        f"evidence before the published graph start ({evidence_start.isoformat()}.."
+        f"{(published_start - timedelta(days=1)).isoformat()}) awaits a full-history backfill; "
+        f"publishing from {published_start.isoformat()}"
+    )
+    return published_start
+
+
+def _published_graph_start() -> date | None:
+    """First day of the earliest published all-project graph."""
+    from lynchpin.substrate.connection import serving_generation
+
+    try:
+        with serving_generation() as serving:
+            row = serving.connection.execute(
+                "SELECT min(graph.start_date) FROM evidence_graph_build AS graph "
+                "JOIN substrate_promotion_run AS promotion ON promotion.refresh_id = graph.refresh_id "
+                "AND promotion.status IN ('ok', 'degraded') WHERE len(graph.projects) = 0"
+            ).fetchone()
+    except Exception:  # noqa: BLE001 - without a readable generation there is no published start
+        return None
+    return row[0] if row else None
+
+
 def _published_graph_end() -> date | None:
     from lynchpin.substrate.connection import serving_generation
 
@@ -681,21 +714,6 @@ def _incremental_graph_tail_start(
         projects=(),
     )
     if predecessor is None:
-        published = conn.execute(
-            "SELECT min(graph.start_date) FROM evidence_graph_build AS graph "
-            "JOIN substrate_promotion_run AS promotion ON promotion.refresh_id = graph.refresh_id "
-            "AND promotion.status IN ('ok', 'degraded') WHERE len(graph.projects) = 0"
-        ).fetchone()[0]
-        if published is not None and published > full_start:
-            # Evidence now begins before every published graph. A tail cannot
-            # extend history backwards; one full-history promotion must.
-            raise MaterializationError(
-                "incremental_graph",
-                reason=(
-                    f"evidence now starts {full_start.isoformat()}, before the published graph start "
-                    f"{published.isoformat()}; run the promote_full_history operation once"
-                ),
-            )
         raise MaterializationError("incremental_graph", reason="no compatible published graph predecessor")
     predecessor_end = conn.execute(
         "SELECT end_date FROM evidence_graph_build WHERE refresh_id = ?",

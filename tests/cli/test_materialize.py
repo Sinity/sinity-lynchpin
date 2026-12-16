@@ -1095,26 +1095,12 @@ def test_incremental_promotion_ends_at_the_earliest_product_chunk(monkeypatch, t
     assert all(window["start"] < window["end"] for window in windows)
 
 
-def test_evidence_starting_before_the_published_graph_names_the_full_history_route(tmp_path):
+def test_incremental_maintenance_never_extends_published_history_backwards(capsys, monkeypatch):
     from lynchpin.cli import materialize
-    from lynchpin.core.errors import MaterializationError
-    from lynchpin.substrate import connection
 
-    database = tmp_path / "serving.duckdb"
-    with duckdb.connect(str(database)) as conn:
-        connection.apply_schema(conn)
-        conn.execute("INSERT INTO evidence_graph_build "
-                     "(refresh_id,start_date,end_date,mode,projects,node_count,edge_count,caveats,generated_at) "
-                     "VALUES ('published', ?, ?, 'materialized', [], 1, 0, '[]', now())",
-                     [date(2026, 1, 30), date(2026, 3, 1)])
-        conn.execute("INSERT INTO substrate_promotion_run (refresh_id,status,counts,started_at,finished_at) "
-                     "VALUES ('published', 'degraded', '{}', now(), now())")
-        conn.execute("INSERT INTO substrate_source_status (refresh_id,source,kind,status,reason,row_count,recorded_at) "
-                     "VALUES ('published', 'evidence_graph', 'graph', 'ok', NULL, 1, now())")
-        with pytest.raises(MaterializationError, match="promote_full_history"):
-            materialize._incremental_graph_tail_start(
-                conn, refresh_id=None, full_start=date(2026, 1, 8), requested_tail_start=date(2026, 2, 20),
-            )
-        assert materialize._incremental_graph_tail_start(
-            conn, refresh_id=None, full_start=date(2026, 1, 30), requested_tail_start=date(2026, 2, 20),
-        ) == date(2026, 2, 20)
+    monkeypatch.setattr(materialize, "_PROGRESS_FORMAT", "plain")
+
+    assert materialize._incremental_history_start(date(2026, 1, 30), None) == date(2026, 1, 30)
+    assert materialize._incremental_history_start(date(2026, 1, 30), date(2026, 1, 1)) == date(2026, 1, 30)
+    assert materialize._incremental_history_start(date(2026, 1, 8), date(2026, 1, 30)) == date(2026, 1, 30)
+    assert "2026-01-08..2026-01-29" in capsys.readouterr().err
