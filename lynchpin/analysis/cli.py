@@ -977,14 +977,22 @@ def _register_misc(app: typer.Typer) -> None:
         dry_run: bool = typer.Option(False, "--dry-run/", help="Show execution plan without running"),
         up_to: str | None = typer.Option(None, "--up-to", help="Stop after this step completes"),
     ) -> None:
+        from ..core.input_snapshot import input_snapshot
+        from ..materialization import prepare_live_source_cut
+
         start_d, end_d = _opt_date(start), _opt_date(end)
         dag = personal_reports_dag(start=start_d, end=end_d)
-        code = _run_dag(
-            dag,
-            dry_run=dry_run,
-            up_to=up_to,
-            requested_window=_rolling_window(start=start_d, end=end_d, days=90),
-        )
+        # One cut for the whole run: every report and any input refresh it
+        # needs read the same pinned inputs, copied at most once.
+        with input_snapshot():
+            if not dry_run:
+                prepare_live_source_cut()
+            code = _run_dag(
+                dag,
+                dry_run=dry_run,
+                up_to=up_to,
+                requested_window=_rolling_window(start=start_d, end=end_d, days=90),
+            )
         raise typer.Exit(code=code)
 
     def _run_machine_materialization(
