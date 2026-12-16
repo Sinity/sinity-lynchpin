@@ -158,6 +158,10 @@ def apply(*, receipt_root: Path | None = None) -> dict[str, Any]:
     # The inventory is a member listing that later stages read; it is
     # rebuilt in place by its own guarded materializer.
     inventory = materialize_google_takeout_inventory()
+    # A killed earlier attempt cannot run its cleanup; its staging is
+    # regenerable and never published.
+    for abandoned in products_dir.parent.glob(".takeout-migration-*"):
+        shutil.rmtree(abandoned, ignore_errors=True)
     staging = products_dir.parent / f".takeout-migration-{started:%Y%m%dT%H%M%SZ}"
     staging.mkdir()
     try:
@@ -175,7 +179,10 @@ def apply(*, receipt_root: Path | None = None) -> dict[str, Any]:
         receipt: dict[str, Any] = {
             "started_at": started.isoformat(),
             "scope": scope,
-            "inventory": {key: inventory.get(key) for key in ("schema_version", "member_count", "archive_count", "unreadable_archives")},
+            "inventory": {key: inventory.get(key) for key in (
+                "schema_version", "member_count", "archive_count", "unreadable_archives",
+                "reused_archive_count", "scanned_archive_count", "archive_bytes_scanned",
+            )},
             "verification": verification,
         }
         if not verification["preserved"]:

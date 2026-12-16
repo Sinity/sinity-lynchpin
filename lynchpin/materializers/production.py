@@ -352,7 +352,7 @@ def plan_materializations(
             if getattr(row, "incremental_blocked_reason", None):
                 action, reason = "check-only", row.incremental_blocked_reason
             elif row.name == "machine":
-                action, reason = "check-only", "machine reads use live SQLite or the canonical fallback; building the offline NDJSON copy requires an explicit materialization"
+                action, reason = "check-only", "machine reads use live SQLite or the canonical fallback; refresh the offline NDJSON copy with the materialize_machine_fallback operation"
             elif row.repair_required:
                 step_window = _incremental_window(row, end=end)
                 if step_window is None:

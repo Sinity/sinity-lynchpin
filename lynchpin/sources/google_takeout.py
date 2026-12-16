@@ -9,7 +9,7 @@ import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import IO, Callable, Iterator
 
 from ..core.config import get_config
 from .takeout_chrome import iter_takeout_chrome_visits
@@ -23,6 +23,7 @@ __all__ = [
     "discover_takeout_archives",
     "iter_archive_members",
     "iter_member_bytes",
+    "iter_member_streams",
     "iter_chrome_history_batches",
     "product_counts",
 ]
@@ -133,15 +134,31 @@ def iter_member_bytes(
     """Yield selected Takeout member payloads from raw archives.
 
     This is for canonical materializers that need source bytes while keeping raw
-    archives authoritative. Callers should keep selections narrow; large media
-    products are better represented through inventory rows.
+    archives authoritative. Callers should keep selections narrow; large
+    members are better read through :func:`iter_member_streams`.
+    """
+    for member, stream in iter_member_streams(root=root, products=products, suffixes=suffixes, on_error=on_error):
+        yield member, stream.read()
+
+
+def iter_member_streams(
+    *,
+    root: Path | None = None,
+    products: set[str] | None = None,
+    suffixes: set[str] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
+) -> Iterator[tuple[TakeoutMember, IO[bytes]]]:
+    """Yield selected Takeout members as binary streams, in archive order.
+
+    A stream is valid only until the next member is requested; a member is
+    never held in memory as a whole.
     """
     normalized_suffixes = {suffix.lower() for suffix in suffixes or ()}
     for archive in discover_takeout_archives(root):
         if archive.suffix.lower() == ".zip":
-            yield from _zip_member_bytes(archive, products=products, suffixes=normalized_suffixes, on_error=on_error)
+            yield from _zip_member_streams(archive, products=products, suffixes=normalized_suffixes, on_error=on_error)
         else:
-            yield from _tar_member_bytes(archive, products=products, suffixes=normalized_suffixes, on_error=on_error)
+            yield from _tar_member_streams(archive, products=products, suffixes=normalized_suffixes, on_error=on_error)
 
 
 def _selected_member(member: TakeoutMember, *, products: set[str] | None, suffixes: set[str]) -> bool:
@@ -152,13 +169,13 @@ def _selected_member(member: TakeoutMember, *, products: set[str] | None, suffix
     return True
 
 
-def _zip_member_bytes(
+def _zip_member_streams(
     archive: Path,
     *,
     products: set[str] | None,
     suffixes: set[str],
     on_error: Callable[[Exception], None] | None = None,
-) -> Iterator[tuple[TakeoutMember, bytes]]:
+) -> Iterator[tuple[TakeoutMember, IO[bytes]]]:
     try:
         with zipfile.ZipFile(archive) as zf:
             for info in zf.infolist():
@@ -172,20 +189,21 @@ def _zip_member_bytes(
                     size_bytes=info.file_size,
                 )
                 if _selected_member(member, products=products, suffixes=suffixes):
-                    yield member, zf.read(info)
+                    with zf.open(info) as stream:
+                        yield member, stream
     except (OSError, zipfile.BadZipFile) as exc:
         if on_error is not None:
             on_error(exc)
         return
 
 
-def _tar_member_bytes(
+def _tar_member_streams(
     archive: Path,
     *,
     products: set[str] | None,
     suffixes: set[str],
     on_error: Callable[[Exception], None] | None = None,
-) -> Iterator[tuple[TakeoutMember, bytes]]:
+) -> Iterator[tuple[TakeoutMember, IO[bytes]]]:
     try:
         with tarfile.open(archive, mode="r:*") as tf:
             for item in tf.getmembers():
@@ -202,7 +220,8 @@ def _tar_member_bytes(
                     continue
                 handle = tf.extractfile(item)
                 if handle is not None:
-                    yield member, handle.read()
+                    with handle:
+                        yield member, handle
     except (OSError, tarfile.TarError) as exc:
         if on_error is not None:
             on_error(exc)

@@ -166,6 +166,16 @@ result = "exit"
 cache = "none"
 timeout_seconds = 14400
 
+[operations.materialize_machine_fallback]
+description = "Explicitly refresh the offline machine telemetry NDJSON fallback for a date window; pass -- --start YYYY-MM-DD --end YYYY-MM-DD"
+exec = ["python", "-m", "lynchpin.ingest.machine_materialize"]
+# Only the requested days' partitions are rewritten; others are reused by identity.
+arguments = "required"
+pool = "bulk"
+result = "json"
+cache = "none"
+timeout_seconds = 7200
+
 [operations.cleanup_machine_staging]
 description = "Preview or remove abandoned machine-carrier staging files through the owning materializer"
 exec = ["python", "-m", "lynchpin.ingest.machine_materialize", "--cleanup-staging"]

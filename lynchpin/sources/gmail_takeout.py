@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import mailbox
+import shutil
 import tempfile
 import base64
 import hashlib
@@ -26,11 +27,11 @@ from email.utils import parsedate_to_datetime
 import re
 
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import IO, Iterator, Optional
 
 from ..core.config import get_config
 from ..core.errors import SourceUnavailableError
-from .google_takeout import iter_member_bytes
+from .google_takeout import iter_member_streams
 
 __all__ = [
     "GmailMessage",
@@ -128,17 +129,24 @@ def _parse_date(value: str | None) -> datetime | None:
     return None
 
 
-def _parse_mbox_bytes(
-    member_bytes: bytes, label: str, archive_source: str, archive_member: str = ""
+def _parse_mbox_stream(
+    member: IO[bytes], label: str, archive_source: str, archive_member: str = ""
 ) -> Iterator[GmailMessage]:
-    """Parse Gmail messages from a .mbox byte payload."""
+    """Parse Gmail messages from a .mbox member stream.
+
+    The member is spooled to a temporary file in bounded chunks and messages
+    are parsed one at a time; neither the member nor its messages are held in
+    memory together.
+    """
     with tempfile.NamedTemporaryFile(suffix=".mbox", delete=True) as tmp:
-        tmp.write(member_bytes)
+        shutil.copyfileobj(member, tmp, 1024 * 1024)
         tmp.flush()
-        if member_bytes.strip() and not member_bytes.startswith(b"From "):
+        tmp.seek(0)
+        head = tmp.read(4096)
+        if head.strip() and not head.startswith(b"From "):
             raise SourceUnavailableError("gmail_takeout", path=archive_source, reason="invalid mbox envelope")
-        mbox = mailbox.mbox(tmp.name)
-        for occurrence_index, (_key, msg) in enumerate(mbox.items()):
+        mbox = mailbox.mbox(tmp.name, create=False)
+        for occurrence_index, (_key, msg) in enumerate(mbox.iteritems()):
             raw_message = msg.as_bytes()
             native_message_id = _header_str(msg.get("Message-ID", "")).strip() or None
             fallback_bytes = f"{archive_source}\0{archive_member}\0{occurrence_index}\0".encode() + raw_message
@@ -301,7 +309,7 @@ def iter_gmail_messages(
 ) -> Iterator[GmailMessage]:
     """Yield Gmail messages from all discovered Takeout archives.
 
-    Uses ``iter_member_bytes`` to stream .mbox payloads from raw archives,
+    Uses ``iter_member_streams`` to stream .mbox payloads from raw archives,
     then parses each with ``mailbox.mbox``.
 
     Not deduplicated — use ``iter_gmail_messages_deduped`` for cross-archive
@@ -309,14 +317,14 @@ def iter_gmail_messages(
     """
     cfg = get_config()
     archive_root = root or cfg.accounts_root / "google/raw/takeout"
-    for member, payload in iter_member_bytes(
+    for member, stream in iter_member_streams(
         root=archive_root,
         products={"Mail"},
         suffixes={".mbox"},
         on_error=lambda exc: _raise_archive_error(exc),
     ):
-        for msg in _parse_mbox_bytes(
-            payload,
+        for msg in _parse_mbox_stream(
+            stream,
             label=member.product,
             archive_source=str(member.archive),
             archive_member=member.path,

@@ -19,7 +19,7 @@ from typing import Any, Iterable, Iterator
 from ..core.config import get_config
 from ..core.io import latest_mtime_iso
 from .google_takeout_materialize import google_takeout_input_files, google_takeout_inventory_dir, materialize_google_takeout_inventory
-from ..sources.google_takeout import TakeoutMember, discover_takeout_archives, iter_member_bytes
+from ..sources.google_takeout import TakeoutMember, discover_takeout_archives, iter_member_bytes, iter_member_streams
 from ._manifest import atomic_text_writer, write_manifest
 
 GOOGLE_TAKEOUT_PRODUCTS_SCHEMA_VERSION = 2
@@ -160,7 +160,8 @@ def _iter_asset_rows(*, root: Path | None) -> Iterator[dict[str, Any]]:
                 if isinstance(payload, dict):
                     yield from _asset_row_from_inventory(payload)
         return
-    for member, _raw in iter_member_bytes(root=root, products=_ASSET_PRODUCTS, suffixes=set()):
+    # Asset rows describe members; their payloads are not read.
+    for member, _stream in iter_member_streams(root=root, products=_ASSET_PRODUCTS, suffixes=set()):
         yield from _asset_row_from_inventory(
             {
                 "archive": str(member.archive),

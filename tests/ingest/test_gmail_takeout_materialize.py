@@ -143,12 +143,29 @@ def test_exact_retained_search_finds_beyond_preview_and_unknown_identity(monkeyp
 
 
 def test_gmail_parser_serializes_non_ascii_raw_headers() -> None:
-    from lynchpin.sources.gmail_takeout import _parse_mbox_bytes
+    from io import BytesIO
+
+    from lynchpin.sources.gmail_takeout import _parse_mbox_stream
 
     raw = (b"From sender@example.com Mon Apr 21 10:00:00 2025\n"
            b"From: sender@example.com\nSubject: fixture \xff\n"
            b"Content-Type: text/plain\n\nneutral body\n")
-    message = next(_parse_mbox_bytes(raw, "Mail", "fixture.zip", "Mail.mbox"))
+    message = next(_parse_mbox_stream(BytesIO(raw), "Mail", "fixture.zip", "Mail.mbox"))
     payload = gmail_takeout_materialize._message_payload(message)
     assert all(isinstance(value, str) for _name, value in payload["headers"])
     json.dumps(payload)
+
+
+def test_mbox_messages_are_parsed_in_member_order_from_a_stream() -> None:
+    from io import BytesIO
+
+    from lynchpin.sources.gmail_takeout import _parse_mbox_stream
+
+    raw = b"".join(
+        b"From sender@example.com Mon Apr 21 10:00:00 2025\n"
+        + f"From: sender@example.com\nMessage-ID: <m{index}@example.com>\n\nbody {index}\n".encode()
+        for index in range(3)
+    )
+    messages = list(_parse_mbox_stream(BytesIO(raw), "Mail", "fixture.zip", "Mail.mbox"))
+    assert [message.native_message_id for message in messages] == [f"<m{index}@example.com>" for index in range(3)]
+    assert [message.occurrence_index for message in messages] == [0, 1, 2]
