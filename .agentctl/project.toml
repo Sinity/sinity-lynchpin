@@ -18,101 +18,81 @@ unset = ["PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "_PYTHON_SYSCONFIGDATA_NAME"
 [operations.check]
 description = "Run Lynchpin lint, maintained type checks, and default tests"
 exec = ["just", "check"]
-pool = "bulk"
 result = "exit"
 cache = "tree+environment"
 
 [operations.test]
 description = "Run selected tests; pass pytest paths or -k expressions after --"
 exec = ["pytest", "-q"]
-pool = "normal"
 result = "exit"
 cache = "tree+environment"
 
 [operations.lint]
 description = "Run Lynchpin Ruff checks"
 exec = ["just", "lint"]
-pool = "normal"
 result = "exit"
 cache = "tree+environment"
 
 [operations.input_activity]
 description = "Reconstruct private input evidence from explicit time bounds"
 exec = ["python", "-m", "lynchpin.analysis", "input-activity"]
-pool = "normal"
 result = "exit"
 cache = "none"
-timeout_seconds = 1800
 
 [operations.materialize_plan]
 description = "Render the bounded maintenance plan without writes"
 exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "incremental", "--plan-json", "--progress", "quiet"]
-pool = "normal"
 result = "exit"
 cache = "none"
 
 [operations.converge]
 description = "Materialize, verify, and publish the complete Lynchpin maintenance snapshot"
 exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "incremental", "--progress", "plain"]
-pool = "bulk"
 result = "exit"
 cache = "none"
 scratch = "nvme"
-timeout_seconds = 14400
 
 [operations.refresh_keylog]
 description = "Refresh and verify the low-latency keylog analysis product"
 exec = ["python", "-m", "lynchpin.cli.product_refresh", "--product", "keylog_analysis"]
-pool = "normal"
 result = "json"
 cache = "none"
 # A routine refresh reads only the keylog bytes appended since the previous one.
 # The budget covers a cold cache, which reparses the whole 14-day window at
 # roughly 11 MB/s; each completed file is kept even if that run times out.
-timeout_seconds = 1800
 
 [operations.repair_operator_day]
 description = "Explicitly rebuild operator days for a requested inclusive date range in a verified candidate"
 exec = ["python", "-m", "lynchpin.analysis", "materialize-current-state", "--up-to", "current_state_operator_day"]
 arguments = "required"
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 3600
 
 [operations.capture_webhistory]
 description = "Acquire the trailing two weeks of live browser history into the canonical webhistory capture"
 exec = ["python", "-m", "lynchpin.ingest.webhistory", "--recent-days", "14"]
-pool = "background"
 result = "exit"
 cache = "none"
-timeout_seconds = 1800
 
 [operations.repair_webhistory_base]
 description = "Merge retained browser segments into an explicit candidate output without raw extraction"
 exec = ["python", "-m", "lynchpin.ingest.webhistory", "--merge-only"]
 arguments = "required"
-pool = "background"
 result = "exit"
 cache = "none"
-timeout_seconds = 1800
 
 [operations.repair_activitywatch_index]
 description = "Explicitly rebuild the ActivityWatch day index from retained owner-native databases"
 exec = ["python", "-m", "lynchpin.ingest.activitywatch_event_index_materialize", "--full"]
-pool = "bulk"
 result = "json"
 cache = "none"
-timeout_seconds = 7200
 
 [operations.repair_activitywatch_derived]
 description = "Explicitly repair a bounded ActivityWatch-derived history window from retained indexed events"
 exec = ["python", "-m", "lynchpin.ingest.activitywatch_derived_materialize"]
 arguments = "required"
-pool = "bulk"
 result = "json"
 cache = "none"
-timeout_seconds = 7200
 
 [operations.migrate_google_takeout]
 description = "Preview, or apply with preservation checks, the explicit Google Takeout typed-product and Gmail carrier rebuild"
@@ -120,125 +100,95 @@ exec = ["python", "-m", "lynchpin.ingest.google_takeout_migrate"]
 # Pass `-- preview` or `-- apply`; apply reads every archive (the Gmail
 # carrier decodes every mbox member) and publishes only a preserving generation.
 arguments = "required"
-pool = "bulk"
 result = "json"
 cache = "none"
-timeout_seconds = 14400
 
 [operations.refresh_personal_reports]
 description = "Regenerate the personal cross-source reports (anomaly, life phase, productivity, substance, burnout) over the rolling 90-day window"
 exec = ["python", "-m", "lynchpin.analysis", "materialize-personal-reports"]
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 3600
 
 [operations.repair_git_facts]
 description = "Recompute commit, file-change and symbol-change artifacts from owner Git histories; pass -- --start YYYY-MM-DD --end YYYY-MM-DD"
 exec = ["python", "-m", "lynchpin.analysis", "materialize-current-state", "--up-to", "active_symbol_changes"]
 arguments = "required"
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 7200
 
 [operations.raindrop_archive]
 description = "Acquire and validate one complete Raindrop metadata bundle while preserving prior exports"
 exec = ["python", "-m", "lynchpin.ingest.raindrop_archive", "--metadata"]
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 3600
 
 [operations.repair_machine_telemetry_archive]
 description = "Verify retained telemetry partitions and backfill missing sealed days without changing captured SQLite rows"
 exec = ["python", "-m", "lynchpin.cli.machine_telemetry_export"]
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 7200
 
 [operations.recompute_activity_products]
 description = "Recompute affected ActivityWatch-derived history and publish typed facts with its graph"
 exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "all", "--full", "--only", "activity_content", "personal_daily_signals", "temporal_signals", "sleep_productivity", "--progress", "plain"]
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 14400
 
 [operations.materialize_machine_fallback]
 description = "Explicitly refresh the offline machine telemetry NDJSON fallback for a date window; pass -- --start YYYY-MM-DD --end YYYY-MM-DD"
 exec = ["python", "-m", "lynchpin.ingest.machine_materialize"]
 # Only the requested days' partitions are rewritten; others are reused by identity.
 arguments = "required"
-pool = "bulk"
 result = "json"
 cache = "none"
-timeout_seconds = 7200
 
 [operations.cleanup_machine_staging]
 description = "Preview or remove abandoned machine-carrier staging files through the owning materializer"
 exec = ["python", "-m", "lynchpin.ingest.machine_materialize", "--cleanup-staging"]
-timeout_seconds = 900
-pool = "normal"
 cache = "none"
 
 [operations.promote_incremental]
 description = "Refresh stale source tails and atomically promote the affected substrate window"
 exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "incremental", "--progress", "plain"]
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 7200
 
 [operations.refresh_health]
 description = "Refresh and verify phone and band coverage without rebuilding the substrate"
 exec = ["python", "-m", "lynchpin.cli.product_refresh", "--product", "health_coverage"]
-pool = "normal"
 result = "json"
 cache = "none"
-timeout_seconds = 1800
 
 [operations.preview_health_exports]
 description = "Read retained health exports and report recomputation counts without publishing"
 exec = ["python", "-m", "lynchpin.cli.process_health", "--dry-run"]
-pool = "bulk"
 result = "exit"
 cache = "none"
 scratch = "nvme"
-timeout_seconds = 3600
 
 [operations.recompute_health_exports]
 description = "Recompute existing health and fused-sleep products from retained exports"
 exec = ["python", "-m", "lynchpin.cli.process_health"]
-pool = "bulk"
 result = "exit"
 cache = "none"
 scratch = "nvme"
-timeout_seconds = 3600
 
 [operations.verify_package]
 description = "Build packaged API and MCP entry points with neutral deployment configuration"
 exec = ["nix", "build", "--no-link", ".#api-python", ".#default"]
-pool = "normal"
 result = "exit"
 cache = "tree+environment"
-timeout_seconds = 1800
 
 [operations.repair_machine_facts]
 description = "Restore machine typed facts through the existing source-selected promotion route"
 exec = ["python", "-m", "lynchpin.analysis", "materialize-machine", "--up-to", "machine_analysis_substrate_promote"]
 arguments = "required"
-pool = "bulk"
 result = "exit"
 cache = "none"
 scratch = "nvme"
-timeout_seconds = 7200
 
 [operations.asciinema_index]
 description = "Refresh the header-only terminal capture index without reading event streams"
 exec = ["python", "-m", "lynchpin.cli.asciinema_index"]
-pool = "bulk"
 result = "exit"
 cache = "none"
-timeout_seconds = 900
