@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import shutil
 import sys
@@ -40,6 +41,8 @@ from .google_takeout_products import (
     google_takeout_products_dir,
     materialize_google_takeout_products,
 )
+
+log = logging.getLogger(__name__)
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -161,7 +164,7 @@ def apply(*, receipt_root: Path | None = None) -> dict[str, Any]:
     # A killed earlier attempt cannot run its cleanup; its staging is
     # regenerable and never published.
     for abandoned in products_dir.parent.glob(".takeout-migration-*"):
-        shutil.rmtree(abandoned, ignore_errors=True)
+        _remove_staging(abandoned)
     staging = products_dir.parent / f".takeout-migration-{started:%Y%m%dT%H%M%SZ}"
     staging.mkdir()
     try:
@@ -202,7 +205,18 @@ def apply(*, receipt_root: Path | None = None) -> dict[str, Any]:
         (receipt_dir / "receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         return receipt
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _remove_staging(staging)
+
+
+def _remove_staging(path: Path) -> None:
+    # Staging is never published. A removal failure must not replace the
+    # outcome of the migration itself, so it is reported, not raised.
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        log.warning("could not remove Takeout migration staging %s: %s", path, exc)
 
 
 def main(argv: list[str] | None = None) -> int:
