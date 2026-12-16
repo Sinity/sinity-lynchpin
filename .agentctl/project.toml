@@ -183,6 +183,15 @@ timeout_seconds = 900
 pool = "normal"
 cache = "none"
 
+[operations.promote_full_history]
+description = "Materialize and publish the complete history once, e.g. after evidence begins before the published graph"
+exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "all", "--progress", "plain"]
+pool = "bulk"
+result = "exit"
+cache = "none"
+scratch = "nvme"
+timeout_seconds = 28800
+
 [operations.promote_incremental]
 description = "Refresh stale source tails and atomically promote the affected substrate window"
 exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "incremental", "--progress", "plain"]

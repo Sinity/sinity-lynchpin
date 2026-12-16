@@ -681,6 +681,21 @@ def _incremental_graph_tail_start(
         projects=(),
     )
     if predecessor is None:
+        published = conn.execute(
+            "SELECT min(graph.start_date) FROM evidence_graph_build AS graph "
+            "JOIN substrate_promotion_run AS promotion ON promotion.refresh_id = graph.refresh_id "
+            "AND promotion.status IN ('ok', 'degraded') WHERE len(graph.projects) = 0"
+        ).fetchone()[0]
+        if published is not None and published > full_start:
+            # Evidence now begins before every published graph. A tail cannot
+            # extend history backwards; one full-history promotion must.
+            raise MaterializationError(
+                "incremental_graph",
+                reason=(
+                    f"evidence now starts {full_start.isoformat()}, before the published graph start "
+                    f"{published.isoformat()}; run the promote_full_history operation once"
+                ),
+            )
         raise MaterializationError("incremental_graph", reason="no compatible published graph predecessor")
     predecessor_end = conn.execute(
         "SELECT end_date FROM evidence_graph_build WHERE refresh_id = ?",
