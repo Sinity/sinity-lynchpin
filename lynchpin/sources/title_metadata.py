@@ -11,10 +11,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from ..core.config import get_config
 
@@ -230,56 +230,14 @@ def _default_classification_map() -> dict[str, TitleClassification]:
 
 
 def _classification_from_payload(payload: dict[str, Any]) -> TitleClassification:
-    known = {
-        "title_hash",
-        "app",
-        "raw_title",
-        "normalized_title",
-        "activity",
-        "subject",
-        "content_type",
-        "attention_level",
-        "topic_category",
-        "platform",
-        "mode",
-        "app_kind",
-        "tool",
-        "domain",
-        "domain_category",
-        "is_ai_tool",
-        "is_ai_active",
-        "productivity_score",
-        "focus_score",
-        "confidence",
-        "classification_source",
-        "model_version",
+    """Read one row; keys :class:`TitleClassification` does not name go to ``extra``."""
+    extra = {
+        key: value
+        for key, value in payload.items()
+        if key not in _FIELD_READERS and value not in (None, "")
     }
-    extra = {key: value for key, value in payload.items() if key not in known and value not in (None, "")}
-    return TitleClassification(
-        title_hash=str(payload.get("title_hash") or ""),
-        app=str(payload.get("app") or ""),
-        raw_title=str(payload.get("raw_title") or ""),
-        normalized_title=str(payload.get("normalized_title") or ""),
-        activity=_str_or_none(payload.get("activity")),
-        subject=_str_or_none(payload.get("subject")),
-        content_type=_str_or_none(payload.get("content_type")),
-        attention_level=_str_or_none(payload.get("attention_level")),
-        topic_category=_str_or_none(payload.get("topic_category")),
-        platform=_str_or_none(payload.get("platform")),
-        mode=_str_or_none(payload.get("mode")),
-        app_kind=_str_or_none(payload.get("app_kind")),
-        tool=_str_or_none(payload.get("tool")),
-        domain=_str_or_none(payload.get("domain")),
-        domain_category=_str_or_none(payload.get("domain_category")),
-        is_ai_tool=_bool_or_none(payload.get("is_ai_tool")),
-        is_ai_active=_bool_or_none(payload.get("is_ai_active")),
-        productivity_score=_float_or_none(payload.get("productivity_score")),
-        focus_score=_float_or_none(payload.get("focus_score")),
-        confidence=_float_or_none(payload.get("confidence")),
-        classification_source=_str_or_none(payload.get("classification_source")),
-        model_version=_str_or_none(payload.get("model_version")),
-        extra=extra or None,
-    )
+    known = {name: read(payload.get(name)) for name, read in _FIELD_READERS.items()}
+    return TitleClassification(**known, extra=extra or None)
 
 
 def _str_or_none(value: object) -> str | None:
@@ -307,3 +265,19 @@ def _bool_or_none(value: object) -> bool | None:
     if text in {"0", "false", "no"}:
         return False
     return None
+
+
+#: How to read each known title field. The fields and their types are declared
+#: once, on ``TitleClassification``; a field of a type without a reader here
+#: fails on import instead of being dropped from every row.
+_READERS_BY_TYPE: dict[Any, Callable[[Any], Any]] = {
+    "str": lambda value: str(value or ""),
+    "str | None": _str_or_none,
+    "float | None": _float_or_none,
+    "bool | None": _bool_or_none,
+}
+_FIELD_READERS = {
+    field.name: _READERS_BY_TYPE[field.type]
+    for field in fields(TitleClassification)
+    if field.name != "extra"
+}

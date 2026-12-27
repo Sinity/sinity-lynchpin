@@ -6,9 +6,12 @@ import logging
 import json
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from lynchpin.sources.title_metadata import TitleClassification, iter_title_classifications
 
 from ._helpers import promote_rows
 
@@ -747,31 +750,31 @@ def _metric_uses_mean(metric: str) -> bool:
 # ── title/content metadata ───────────────────────────────────────────────────
 
 
-_TITLE_CLASSIFICATION_COLUMNS = (
-    "title_hash",
-    "app",
-    "raw_title",
-    "normalized_title",
-    "activity",
-    "subject",
-    "content_type",
-    "attention_level",
-    "topic_category",
-    "platform",
-    "mode",
-    "app_kind",
-    "tool",
-    "domain",
-    "domain_category",
-    "is_ai_tool",
-    "is_ai_active",
-    "productivity_score",
-    "focus_score",
-    "confidence",
-    "classification_source",
-    "model_version",
-    "extra",
-)
+_TITLE_CLASSIFICATION_COLUMNS = tuple(field.name for field in fields(TitleClassification))
+
+
+def _title_classification_rows(path: str) -> list[tuple[Any, ...]]:
+    """One table row per title, read exactly as every other consumer reads it.
+
+    Of several rows for one title the most confident wins. ``extra`` stays in
+    the title product, which is its owner: the table has always stored ``{}``,
+    and those values (rationales, page titles) have no substrate reader.
+    """
+    best: dict[str, TitleClassification] = {}
+    for row in iter_title_classifications(Path(path)):
+        if not row.title_hash:
+            continue
+        held = best.get(row.title_hash)
+        if held is None or _title_preference(row) < _title_preference(held):
+            best[row.title_hash] = row
+    return [
+        tuple("{}" if name == "extra" else getattr(row, name) for name in _TITLE_CLASSIFICATION_COLUMNS)
+        for row in best.values()
+    ]
+
+
+def _title_preference(row: TitleClassification) -> tuple[bool, float, str, str]:
+    return row.confidence is None, -(row.confidence or 0.0), row.app, row.normalized_title
 
 
 @dataclass(frozen=True)
@@ -820,14 +823,7 @@ def promote_title_classifications_from_path(
             input_fingerprint=input_fingerprint, logical_row_count=logical,
         )
         return TitleClassificationPromotion(written=0, logical=logical)
-    current = conn.execute(
-        """SELECT title_hash, COALESCE(app, ''), raw_title, COALESCE(normalized_title, ''), activity, subject,
-        content_type, attention_level, topic_category, platform, mode, app_kind, tool, domain,
-        domain_category, is_ai_tool, is_ai_active, productivity_score, focus_score, confidence,
-        classification_source, model_version, '{}'::JSON FROM read_json_auto(?)
-        WHERE title_hash IS NOT NULL QUALIFY ROW_NUMBER() OVER
-        (PARTITION BY title_hash ORDER BY confidence DESC NULLS LAST, app, normalized_title) = 1""", [path]
-    ).fetchall()
+    current = _title_classification_rows(path)
     old_rows = {} if predecessor is None else {
         row[0]: row for row in _resolved_rows(
             conn, product="title_metadata", refresh_id=predecessor,
@@ -838,7 +834,7 @@ def promote_title_classifications_from_path(
     written = _commit_product(
         conn, product="title_metadata", table="title_classification",
         columns=_TITLE_CLASSIFICATION_COLUMNS, refresh_id=refresh_id,
-        rows=[tuple(row) for row in current if old_rows.get(row[0]) != tuple(row)],
+        rows=[row for row in current if old_rows.get(row[0]) != row],
         predecessor_refresh_id=predecessor, replacement=None,
         tombstones=set(old_rows) - current_keys,
         input_fingerprint=input_fingerprint, logical_row_count=len(current_keys),
