@@ -11,6 +11,9 @@ from typing import Any
 
 from lynchpin.core.io import load_json_if_exists, load_json_object, resolve_analysis_path, save_json
 
+from .matched_designs import matched_designs_by_id
+from .negative_controls import negative_controls_by_design
+
 
 @dataclass(frozen=True)
 class MachineMechanismHypothesis:
@@ -106,8 +109,8 @@ def analyze_machine_support_assessment(
     plans_by_candidate = _plans_by_candidate(plans_payload)
     controlled_claim_count = int((claims_payload or {}).get("controlled_claim_count") or 0)
     controlled_run_groups = _controlled_run_groups(claims_payload)
-    matched_designs = _matched_designs_by_id(matched_payload)
-    negative_controls = _negative_controls_by_design(negative_payload)
+    matched_designs = matched_designs_by_id(matched_payload)
+    negative_controls = negative_controls_by_design(negative_payload)
     run_template_count = int((manifest_bundle_payload or {}).get("run_template_count") or 0)
     assessments = [
         _assessment_for_candidate(
@@ -476,32 +479,6 @@ def _controlled_run_groups(payload: dict[str, Any] | None) -> set[str]:
         if run_group_id:
             groups.add(str(run_group_id))
     return groups
-
-
-def _matched_designs_by_id(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    if not isinstance(payload, dict):
-        return {}
-    designs = {}
-    for row in payload.get("designs", ()):
-        if not isinstance(row, dict):
-            continue
-        design_id = row.get("design_id")
-        if design_id:
-            designs[str(design_id)] = row
-    return designs
-
-
-def _negative_controls_by_design(payload: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
-    if not isinstance(payload, dict):
-        return {}
-    controls: dict[str, list[dict[str, Any]]] = {}
-    for row in payload.get("controls", ()):
-        if not isinstance(row, dict):
-            continue
-        design_id = row.get("design_id")
-        if design_id:
-            controls.setdefault(str(design_id), []).append(row)
-    return controls
 
 
 def _plan_run_group_id(plan: dict[str, Any]) -> str | None:

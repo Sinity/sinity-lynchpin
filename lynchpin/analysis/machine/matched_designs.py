@@ -384,9 +384,26 @@ def _digest(prefix: str, *parts: Any) -> str:
     return f"machine-{prefix}:{hashlib.sha1(raw.encode()).hexdigest()[:16]}"
 
 
+def matched_designs_by_id(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Index a matched-designs artifact by design ID.
+
+    Every report that cites a design looks it up here, so one ID names one row
+    in all of them; what the row supports is each report's own assessment. An
+    absent artifact and rows without an ID yield nothing, and the last row
+    wins for a repeated ID.
+    """
+    rows = payload.get("designs") if isinstance(payload, dict) else None
+    return {
+        str(row["design_id"]): row
+        for row in (rows if isinstance(rows, list) else ())
+        if isinstance(row, dict) and row.get("design_id")
+    }
+
+
 __all__ = [
     "MachineBoundaryMatchedDesign",
     "MachineMatchedDesignAnalysis",
     "analyze_machine_matched_designs",
+    "matched_designs_by_id",
     "write_machine_matched_designs",
 ]

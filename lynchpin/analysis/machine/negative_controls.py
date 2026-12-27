@@ -203,9 +203,24 @@ def _number(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def negative_controls_by_design(payload: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    """Group a negative-controls artifact by the design each control checks.
+
+    All controls of a design are kept in artifact order. A design without
+    controls has no entry, which is not the same as a design that passed them.
+    """
+    rows = payload.get("controls") if isinstance(payload, dict) else None
+    controls: dict[str, list[dict[str, Any]]] = {}
+    for row in rows if isinstance(rows, list) else ():
+        if isinstance(row, dict) and row.get("design_id"):
+            controls.setdefault(str(row["design_id"]), []).append(row)
+    return controls
+
+
 __all__ = [
     "MachineNegativeControl",
     "MachineNegativeControlAnalysis",
     "analyze_machine_negative_controls",
+    "negative_controls_by_design",
     "write_machine_negative_controls",
 ]

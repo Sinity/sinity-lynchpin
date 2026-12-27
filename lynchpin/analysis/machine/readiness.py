@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from lynchpin.core.io import load_materialized_analysis_artifact, materialize_analysis_artifacts, save_json
+from lynchpin.analysis.machine.negative_controls import negative_controls_by_design
 from lynchpin.analysis.machine.sql import latest_machine_rows
 from lynchpin.substrate.connection import connect, substrate_path
 
@@ -558,13 +559,12 @@ def _natural_support_design_ids(payload: dict[str, Any]) -> set[str]:
 
 
 def _control_status_for_designs(payload: dict[str, Any], design_ids: set[str]) -> dict[str, int]:
+    controls = negative_controls_by_design(payload)
     counts: dict[str, int] = {}
-    controls = payload.get("controls") if isinstance(payload.get("controls"), list) else []
-    for row in controls:
-        if not isinstance(row, dict) or str(row.get("design_id") or "") not in design_ids:
-            continue
-        status = str(row.get("status") or "unknown")
-        counts[status] = counts.get(status, 0) + 1
+    for design_id in design_ids:
+        for row in controls.get(design_id, ()):
+            status = str(row.get("status") or "unknown")
+            counts[status] = counts.get(status, 0) + 1
     return counts
 
 
