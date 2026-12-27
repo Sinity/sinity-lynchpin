@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from lynchpin.core.io import save_json
 from lynchpin.substrate.connection import connect, substrate_path
+from lynchpin.substrate.work_observations import run_succeeded
 
 from .sql import latest_machine_rows
 
@@ -402,7 +403,7 @@ def _invocation_feature_row(row: Any) -> MachineAnalysisFeatureRow:
     }
     missingness = {key: value is None for key, value in covariates.items()}
     caveats = ["concurrent pressure features are context, not pre-treatment controls"]
-    observed_statuses = {"ok", "success", "completed", "pass", "passed"}
+    succeeded = run_succeeded(status, exit_code)
     return MachineAnalysisFeatureRow(
         frame_id=_row_id(source_id, work_kind, started_at),
         unit_type="work_observation",
@@ -419,7 +420,7 @@ def _invocation_feature_row(row: Any) -> MachineAnalysisFeatureRow:
         covariates=covariates,
         missingness=missingness,
         censoring_status=(
-            "observed" if str(status).lower() in observed_statuses else "failed_or_cancelled"
+            "outcome_unknown" if succeeded is None else "observed" if succeeded else "failed_or_cancelled"
         ),
         leakage_status=_leakage_status(outcome_start, outcome_end),
         caveats=tuple(caveats),

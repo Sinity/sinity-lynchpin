@@ -17,15 +17,15 @@ from lynchpin.core.parse import parse_datetime
 @dataclass(frozen=True)
 class DevshellCommandWindow:
     started_at: datetime
-    ended_at: datetime
-    duration_seconds: float
+    ended_at: datetime | None
+    duration_seconds: float | None
     exit_code: int | None
     project: str | None
     command_class: str
     command: str
     machine_pressure_state: str | None
     machine_work_state: str | None
-    machine_overlap_seconds: float
+    machine_overlap_seconds: float | None
 
 
 @dataclass(frozen=True)
@@ -102,7 +102,7 @@ def _devshell_window(row: dict[str, Any]) -> DevshellCommandWindow | None:
         return None
     started_at = _dt(row.get("started_at"))
     ended_at = _dt(row.get("ended_at"))
-    if started_at is None or ended_at is None:
+    if started_at is None:
         return None
     return DevshellCommandWindow(
         started_at=started_at,
@@ -161,7 +161,7 @@ def _summaries(windows: list[DevshellCommandWindow]) -> list[DevshellCommandSumm
         grouped[window.command_class].append(window)
     summaries: list[DevshellCommandSummary] = []
     for command_class, rows in grouped.items():
-        durations = sorted(row.duration_seconds for row in rows)
+        durations = sorted(row.duration_seconds for row in rows if row.duration_seconds is not None)
         summaries.append(
             DevshellCommandSummary(
                 command_class=command_class,
@@ -179,11 +179,11 @@ def _dt(value: object) -> datetime | None:
     return parse_datetime(value)
 
 
-def _float(value: object) -> float:
+def _float(value: object) -> float | None:
     try:
-        return float(str(value or 0.0))
+        return float(str(value))
     except ValueError:
-        return 0.0
+        return None
 
 
 def _p95(values: list[float]) -> float | None:

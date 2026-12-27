@@ -108,6 +108,48 @@ _WORK_OBSERVATION_TEST_RESULT_COLUMNS = (
 )
 
 
+#: Each ledger keeps its own status words in ``status`` (AgentCTL ``succeeded``,
+#: xtask ``success``, test results ``passed``). Readers compare outcomes through
+#: these sets only. A status in neither set, such as ``running``, ``skipped`` or
+#: ``outcome-unknown``, has no known outcome: it is not a success or a failure.
+_SUCCEEDED_STATUSES = ("completed", "ok", "pass", "passed", "succeeded", "success")
+_UNSUCCESSFUL_STATUSES = (
+    "cancelled",
+    "dependency-failed",
+    "error",
+    "fail",
+    "failed",
+    "failure",
+    "flaky",
+    "interrupted",
+    "launch-failed",
+    "out-of-memory",
+    "refused",
+    "slot-occupied",
+    "timeout",
+    "vanished",
+)
+
+
+def run_succeeded(status: str | None, exit_code: int | None = None) -> bool | None:
+    """Whether a run or test from any ledger succeeded; None without an outcome."""
+    if exit_code:
+        return False
+    word = (status or "").lower()
+    if word in _SUCCEEDED_STATUSES:
+        return True
+    return False if word in _UNSUCCESSFUL_STATUSES else None
+
+
+def run_succeeded_sql(status: str = "status", exit_code: str | None = "exit_code") -> str:
+    """:func:`run_succeeded` as a nullable SQL boolean over the named columns."""
+    nonzero = f"WHEN {exit_code} <> 0 THEN false " if exit_code else ""
+    return (
+        f"(CASE {nonzero}WHEN lower({status}) IN {_SUCCEEDED_STATUSES} THEN true "
+        f"WHEN lower({status}) IN {_UNSUCCESSFUL_STATUSES} THEN false END)"
+    )
+
+
 def promote_work_observations(
     conn: "duckdb.DuckDBPyConnection",
     *,
@@ -355,4 +397,6 @@ __all__ = [
     "promote_work_observation_stages",
     "promote_work_observation_test_results",
     "promote_work_observations",
+    "run_succeeded",
+    "run_succeeded_sql",
 ]

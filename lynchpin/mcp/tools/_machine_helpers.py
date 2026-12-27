@@ -147,12 +147,6 @@ def _round(value: Any, digits: int = 3) -> float | None:
     return round(float(value), digits)
 
 
-def _float_or_zero(value: Any) -> float:
-    if value is None:
-        return 0.0
-    return float(value)
-
-
 def _median(values: list[float]) -> float | None:
     if not values:
         return None

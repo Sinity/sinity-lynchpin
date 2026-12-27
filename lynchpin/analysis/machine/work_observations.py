@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from lynchpin.core.io import save_json
 from lynchpin.substrate.connection import connect, substrate_path
+from lynchpin.substrate.work_observations import run_succeeded_sql
 
 from .sql import latest_machine_rows
 
@@ -181,8 +182,8 @@ def daily_work_observation_series(
             operation,
             command,
             COUNT(*) AS observation_count,
-            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success_count,
-            SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END) AS failed_count,
+            COUNT(*) FILTER (WHERE {run_succeeded_sql()}) AS success_count,
+            COUNT(*) FILTER (WHERE NOT {run_succeeded_sql()}) AS failed_count,
             AVG(duration_s) AS avg_duration_s,
             MEDIAN(duration_s) AS median_duration_s,
             QUANTILE_CONT(duration_s, 0.95) AS p95_duration_s,
@@ -348,7 +349,7 @@ def _invocation_failure_summary(
         command_contains=None,
         time_column="started_at",
     )
-    where = f"{where} AND status != 'success'" if where else "WHERE status != 'success'"
+    where = f"{where} {'AND' if where else 'WHERE'} NOT {run_succeeded_sql()}"
     params.append(_limit(limit))
     source = _source_sql("work_observation", refresh_id=refresh_id)
     rows = conn.execute(
@@ -464,7 +465,7 @@ def _test_failure_summary(
     if end is not None:
         clauses.append("CAST(w.started_at AS DATE) < ?")
         params.append(end)
-    clauses.append("t.status NOT IN ('pass', 'success')")
+    clauses.append(f"NOT {run_succeeded_sql('t.status', None)}")
     params.append(_limit(limit))
     tests = _source_sql("work_observation_test_result", refresh_id=refresh_id)
     invocations = _source_sql("work_observation", refresh_id=refresh_id)

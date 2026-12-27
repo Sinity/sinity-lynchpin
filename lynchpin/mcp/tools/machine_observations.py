@@ -7,7 +7,6 @@ from lynchpin.mcp.tools._machine_helpers import (
     _best_refresh_or_none,
     _ensure_work_observation_substrate_for_read,
     _exclusive_end,
-    _float_or_zero,
     _json_safe,
     _median,
     _p95,
@@ -62,6 +61,10 @@ def _work_observation_command_windows(
     if tool not in (None, "xtask"):
         return [], []
 
+    from lynchpin.analysis.machine.command_performance import (
+        WORK_OBSERVATION_WINDOW_COLUMNS,
+        work_observation_window,
+    )
     from lynchpin.substrate.connection import connect, substrate_path
 
     if refresh_id is None:
@@ -105,103 +108,21 @@ def _work_observation_command_windows(
                 """
             )
         rows = conn.execute(
-            f"""
-            SELECT
-              source_id,
-              source,
-              work_kind,
-              started_at,
-              ended_at,
-              duration_s,
-              exit_code,
-              cwd,
-              project,
-              command,
-              status,
-              host,
-              host_cpu_pressure_some_avg10_max,
-              host_io_pressure_some_avg10_max,
-              host_io_pressure_full_avg10_max,
-              host_memory_pressure_some_avg10_max,
-              host_memory_pressure_full_avg10_max,
-              process_count_max,
-              shm_free_min_mb,
-              shm_used_max_mb
-            FROM work_observation
-            WHERE {" AND ".join(clauses)}
-            """,
+            f"SELECT {', '.join(WORK_OBSERVATION_WINDOW_COLUMNS)} FROM work_observation "
+            f"WHERE {' AND '.join(clauses)}",
             params,
         ).fetchall()
 
-    result: list[dict[str, Any]] = []
-    for row in rows:
-        pressure_state = _work_observation_pressure_state(
-            cpu_some=row[12],
-            io_some=row[13],
-            io_full=row[14],
-            memory_some=row[15],
-            memory_full=row[16],
-        )
-        row_tool = _work_observation_tool(row[1], row[2])
-        result.append(
-            {
-                "source": "work_observation",
-                "source_id": row[0],
-                "tool": row_tool,
-                "project": row[8],
-                "command": list(row[9] or ()),
-                "command_prefix": " ".join(list(row[9] or ())[:2]),
-                "duration_seconds": _round(row[5]),
-                "exit_code": row[6],
-                "cwd": row[7],
-                "started_at": _json_safe(row[3]),
-                "ended_at": _json_safe(row[4]),
-                "status": row[10],
-                "host": row[11],
-                "machine_pressure_state": pressure_state,
-                "machine_work_state": "test_workload"
-                if row_tool == "xtask" and any(part in {"test", "ci", "nextest"} for part in (row[9] or ()))
-                else "build_workload",
-                "machine_overlap_seconds": _round(row[5]),
-                "host_cpu_pressure_some_avg10_max": _round(row[12]),
-                "host_io_pressure_some_avg10_max": _round(row[13]),
-                "host_io_pressure_full_avg10_max": _round(row[14]),
-                "host_memory_pressure_some_avg10_max": _round(row[15]),
-                "host_memory_pressure_full_avg10_max": _round(row[16]),
-                "process_count_max": row[17],
-                "shm_free_min_mb": _round(row[18]),
-                "shm_used_max_mb": _round(row[19]),
-            }
-        )
+    result = [
+        _json_safe(work_observation_window(dict(zip(WORK_OBSERVATION_WINDOW_COLUMNS, row, strict=True))))
+        for row in rows
+    ]
     caveats = []
     if tool in (None, "xtask") and not any(row.get("tool") == "xtask" for row in result) and (stage_count or test_count):
         caveats.append(
             "xtask stage/test ledgers are present but xtask invocation rows are missing from work_observation; rerun the work-observation promotion"
         )
     return result, caveats
-
-
-def _work_observation_tool(source: Any, work_kind: Any) -> str:
-    if source == "xtask_history" or work_kind == "xtask_invocation":
-        return "xtask"
-    return "work_observation"
-
-
-def _work_observation_pressure_state(
-    *,
-    cpu_some: Any,
-    io_some: Any,
-    io_full: Any,
-    memory_some: Any,
-    memory_full: Any,
-) -> str:
-    if _float_or_zero(io_full) >= 10 or _float_or_zero(io_some) >= 10:
-        return "io_pressure"
-    if _float_or_zero(memory_full) >= 10 or _float_or_zero(memory_some) >= 10:
-        return "memory_pressure"
-    if _float_or_zero(cpu_some) >= 10:
-        return "cpu_pressure"
-    return "quiet"
 
 
 def _tool_summaries_from_windows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -219,7 +140,7 @@ def _tool_summaries_from_windows(rows: list[dict[str, Any]]) -> list[dict[str, A
             {
                 "tool": tool,
                 "command_count": len(tool_rows),
-                "error_count": sum(1 for row in tool_rows if row.get("exit_code") not in (None, 0)),
+                "error_count": sum(1 for row in tool_rows if row.get("succeeded") is False),
                 "median_duration_seconds": _median(durations),
                 "p95_duration_seconds": _p95(durations),
                 "pressure_overlap_count": sum(
@@ -301,7 +222,7 @@ def machine_command_performance(
             *(
                 [
                     "xtask rows come from promoted work_observation ledgers, not shell history",
-                    "xtask pressure state is derived from host PSI maxima recorded by xtask",
+                    "xtask pressure state is derived from host PSI maxima recorded by xtask, and absent without them",
                 ]
                 if any(row.get("tool") == "xtask" for row in work_rows)
                 else []
@@ -767,6 +688,7 @@ def machine_work_failures(
 ) -> dict[str, Any]:
     """Read failed invocation, stage, and test observations with common filters."""
     from lynchpin.substrate.connection import connect, substrate_path
+    from lynchpin.substrate.work_observations import run_succeeded_sql
 
     if refresh_id is None:
         _ensure_work_observation_substrate_for_read(caller="machine_work_failures")
@@ -776,7 +698,7 @@ def machine_work_failures(
             refresh_id = _best_refresh_or_none(conn, "work_observation")
             if refresh_id is None:
                 return {"summary": {"status": "missing"}, "rows": []}
-        clauses = ["refresh_id = ?", "status != 'success'"]
+        clauses = ["refresh_id = ?", f"NOT {run_succeeded_sql()}"]
         params: list[Any] = [refresh_id]
         if project is not None:
             clauses.append("project = ?")
@@ -817,7 +739,7 @@ def machine_work_failures(
             stage_params,
         ).fetchall()
 
-        test_clauses = ["t.refresh_id = ?", "t.status NOT IN ('pass', 'success')"]
+        test_clauses = ["t.refresh_id = ?", f"NOT {run_succeeded_sql('t.status', None)}"]
         test_params: list[Any] = [refresh_id]
         if project is not None:
             test_clauses.append("w.project = ?")

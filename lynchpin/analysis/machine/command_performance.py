@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -14,13 +15,14 @@ from lynchpin.core.io import load_json_object, resolve_analysis_path, save_json
 from lynchpin.core.parse import parse_datetime
 from lynchpin.core.projects import canonical_project_name
 from lynchpin.sources.terminal import AtuinCommand
+from lynchpin.substrate.work_observations import run_succeeded
 
 
 @dataclass(frozen=True)
 class CommandPerformanceWindow:
     started_at: datetime
-    ended_at: datetime
-    duration_seconds: float
+    ended_at: datetime | None
+    duration_seconds: float | None
     exit_code: int | None
     cwd: str | None
     project: str | None
@@ -29,7 +31,7 @@ class CommandPerformanceWindow:
     command: str
     machine_pressure_state: str | None
     machine_work_state: str | None
-    machine_overlap_seconds: float
+    machine_overlap_seconds: float | None
     caveats: tuple[str, ...]
 
 
@@ -118,12 +120,12 @@ def write_command_performance_analysis(
 def _command_window(command: AtuinCommand, states: list[_StateWindow]) -> CommandPerformanceWindow | None:
     duration = _duration_seconds(command)
     started_at = command.timestamp
-    ended_at = started_at + timedelta(seconds=duration)
-    state, overlap = _best_state(started_at, ended_at, states)
+    ended_at = started_at + timedelta(seconds=duration) if duration is not None else None
+    state, overlap = _best_state(started_at, ended_at, states) if ended_at is not None else (None, None)
     return CommandPerformanceWindow(
         started_at=started_at,
         ended_at=ended_at,
-        duration_seconds=round(duration, 3),
+        duration_seconds=round(duration, 3) if duration is not None else None,
         exit_code=command.exit_code,
         cwd=command.cwd,
         project=_project_from_cwd(command.cwd),
@@ -132,9 +134,104 @@ def _command_window(command: AtuinCommand, states: list[_StateWindow]) -> Comman
         command=command.command,
         machine_pressure_state=str(state.get("pressure_state")) if state else None,
         machine_work_state=str(state.get("work_state")) if state else None,
-        machine_overlap_seconds=round(overlap, 3),
-        caveats=("zero or missing command duration",) if duration <= 0 else (),
+        machine_overlap_seconds=round(overlap, 3) if overlap is not None else None,
+        caveats=("missing command duration",) if duration is None else (),
     )
+
+
+def work_observation_window(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Name one ``work_observation`` row as command and devshell windows are named.
+
+    AgentCTL jobs and xtask runs then read like shell commands. A reading the
+    ledger did not record stays None. The ``host_*``, ``shm_*`` and ``shared_*``
+    readings describe the machine or a slice that other runs also use, so
+    overlapping runs repeat the same samples: compare them per run, never add
+    them up as the cost of each.
+    """
+    command = list(row["command"] or ())
+    xtask = row["source"] == "xtask_history" or row["work_kind"] == "xtask_invocation"
+    pressure = _host_pressure_state(row)
+    return {
+        "source": "work_observation",
+        "source_id": row["source_id"],
+        "tool": "xtask" if xtask else "work_observation",
+        "project": row["project"],
+        "operation": row["operation"],
+        "command": command,
+        "command_prefix": " ".join(command[:2]),
+        "duration_seconds": _rounded(row["duration_s"]),
+        "exit_code": row["exit_code"],
+        "cwd": row["cwd"],
+        "started_at": row["started_at"],
+        "ended_at": row["ended_at"],
+        "status": row["status"],
+        "succeeded": run_succeeded(row["status"], row["exit_code"]),
+        "host": row["host"],
+        "machine_pressure_state": pressure,
+        "machine_work_state": None
+        if not xtask
+        else "test_workload"
+        if {"test", "ci", "nextest"}.intersection(command)
+        else "build_workload",
+        "machine_overlap_seconds": _rounded(row["duration_s"]) if pressure is not None else None,
+        "process_count_max": row["process_count_max"],
+        **{name: _rounded(row[name]) for name in _SHARED_READINGS},
+    }
+
+
+_SHARED_READINGS = (
+    "host_cpu_pressure_some_avg10_max",
+    "host_io_pressure_some_avg10_max",
+    "host_io_pressure_full_avg10_max",
+    "host_memory_pressure_some_avg10_max",
+    "host_memory_pressure_full_avg10_max",
+    "shared_nix_daemon_cpu_usage_avg",
+    "shared_nix_daemon_memory_usage_max_mb",
+    "shared_nix_build_slice_cpu_usage_avg",
+    "shared_nix_build_slice_memory_usage_max_mb",
+    "shared_background_slice_cpu_usage_avg",
+    "shared_background_slice_memory_usage_max_mb",
+    "shm_free_min_mb",
+    "shm_used_max_mb",
+)
+
+#: The columns :func:`work_observation_window` reads.
+WORK_OBSERVATION_WINDOW_COLUMNS = (
+    "source",
+    "source_id",
+    "work_kind",
+    "project",
+    "operation",
+    "command",
+    "cwd",
+    "started_at",
+    "ended_at",
+    "duration_s",
+    "status",
+    "exit_code",
+    "host",
+    "process_count_max",
+    *_SHARED_READINGS,
+)
+
+
+def _host_pressure_state(row: Mapping[str, Any]) -> str | None:
+    """The first resource under pressure; "quiet" only if all three were read."""
+    unread = False
+    for resource in ("io", "memory", "cpu"):
+        readings = [
+            value
+            for kind in ("some", "full")
+            if (value := row.get(f"host_{resource}_pressure_{kind}_avg10_max")) is not None
+        ]
+        if any(value >= 10 for value in readings):
+            return f"{resource}_pressure"
+        unread = unread or not readings
+    return None if unread else "quiet"
+
+
+def _rounded(value: float | None) -> float | None:
+    return round(float(value), 3) if value is not None else None
 
 
 def _state_rows(payload: object) -> list[_StateWindow]:
@@ -176,7 +273,7 @@ def _tool_summaries(windows: list[CommandPerformanceWindow]) -> list[CommandTool
         grouped[window.tool].append(window)
     summaries = []
     for tool, rows in grouped.items():
-        durations = sorted(row.duration_seconds for row in rows)
+        durations = sorted(row.duration_seconds for row in rows if row.duration_seconds is not None)
         summaries.append(
             CommandToolSummary(
                 tool=tool,
@@ -190,8 +287,11 @@ def _tool_summaries(windows: list[CommandPerformanceWindow]) -> list[CommandTool
     return sorted(summaries, key=lambda row: (-row.command_count, row.tool))
 
 
-def _duration_seconds(command: AtuinCommand) -> float:
-    return max(0.0, float(command.duration_ns or 0) / 1_000_000_000)
+def _duration_seconds(command: AtuinCommand) -> float | None:
+    """Atuin records -1 until a command finishes; that is no duration, not zero."""
+    if command.duration_ns is None or command.duration_ns < 0:
+        return None
+    return command.duration_ns / 1_000_000_000
 
 
 def _tool(command: str) -> str:

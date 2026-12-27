@@ -109,7 +109,7 @@ def write_observational_command_deltas(
 
 
 def _cohort(tool: str, work_state: str, pressure_state: str, rows: list[dict[str, Any]]) -> CommandStateCohort:
-    durations = sorted(_float(row.get("duration_seconds")) for row in rows)
+    durations = sorted(value for row in rows if (value := _float(row.get("duration_seconds"))) is not None)
     return CommandStateCohort(
         tool=tool,
         work_state=work_state,
@@ -191,7 +191,7 @@ def _baseline_rows(
 
 
 def _stats(rows: list[dict[str, Any]]) -> dict[str, float | None]:
-    durations = sorted(_float(row.get("duration_seconds")) for row in rows)
+    durations = sorted(value for row in rows if (value := _float(row.get("duration_seconds"))) is not None)
     error_rate = sum(1 for row in rows if row.get("exit_code") not in (None, 0)) / len(rows) if rows else None
     return {
         "median": round(statistics.median(durations), 3) if durations else None,
@@ -206,11 +206,11 @@ def _delta(left: float | None, right: float | None) -> float | None:
     return round(left - right, 4)
 
 
-def _float(value: object) -> float:
+def _float(value: object) -> float | None:
     try:
-        return float(str(value or 0.0))
+        return float(str(value))
     except ValueError:
-        return 0.0
+        return None
 
 
 def _p95(values: list[float]) -> float | None:

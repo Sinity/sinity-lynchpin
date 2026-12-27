@@ -272,7 +272,7 @@ lynchpin-substack materialize
 
 ## AgentCTL job observations
 
-Sinex verification history and AgentCTL job observations share the `work_observation` model. Each source preserves its own identity, revision, scope, status and timings. Sinex stages and per-test results remain separate tables. Missing observations stay unavailable rather than becoming successful runs.
+Sinex verification history and AgentCTL job observations share the `work_observation` model. Each source preserves its own identity, revision, scope, status and timings. Sinex stages and per-test results remain separate tables. Missing observations stay unavailable rather than becoming successful runs. Readers compare outcomes across those status vocabularies with `run_succeeded` (or its SQL form) in `lynchpin.substrate.work_observations`; a running, skipped or unrecognised status is neither a success nor a failure.
 
 Historical work-observation windows keep their exclusive end; only a query ending on the current day includes its live tail. A missing configured Sinex ledger is unavailable coverage, distinct from an observed empty ledger.
 

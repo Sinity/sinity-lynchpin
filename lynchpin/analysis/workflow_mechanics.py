@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from lynchpin.core.io import save_json
 from lynchpin.substrate.connection import connect, substrate_path
 from lynchpin.substrate.snapshots import best_materialized_refresh_id
+from lynchpin.substrate.work_observations import run_succeeded
 
 if TYPE_CHECKING:
     import duckdb
@@ -85,7 +86,7 @@ def analyze_workflow_mechanics(
         start=start,
         end=end,
         invocation_count=len(rows),
-        failure_count=sum(1 for row in rows if _failed(row["status"], row["exit_code"])),
+        failure_count=sum(1 for row in rows if run_succeeded(row["status"], row["exit_code"]) is False),
         retry_chain_count=len(chains),
         command_summaries=tuple(summaries[:limit]),
         retry_chains=tuple(chains[:limit]),
@@ -217,7 +218,7 @@ def _append_chain(
 ) -> None:
     if len(items) < 2:
         return
-    failures = [row for row in items[:-1] if _failed(row["status"], row["exit_code"])]
+    failures = [row for row in items[:-1] if run_succeeded(row["status"], row["exit_code"]) is False]
     if not failures:
         return
     start = items[0]["started_at"]
@@ -250,14 +251,14 @@ def _command_summaries(
         durations = sorted(
             row["duration_s"] for row in items if row.get("duration_s") is not None
         )
-        failures = sum(1 for row in items if _failed(row["status"], row["exit_code"]))
+        failures = sum(1 for row in items if run_succeeded(row["status"], row["exit_code"]) is False)
         summaries.append(
             WorkflowCommandSummary(
                 project=project,
                 command_key=command_key,
                 invocation_count=len(items),
                 failure_count=failures,
-                success_count=len(items) - failures,
+                success_count=sum(1 for row in items if run_succeeded(row["status"], row["exit_code"])),
                 median_duration_s=_median(durations),
                 p95_duration_s=_p95(durations),
                 retry_chain_count=retry_counts[(project, command_key)],
@@ -271,12 +272,6 @@ def _command_key(row: dict[str, Any]) -> str:
     if command:
         return " ".join(str(part) for part in command[:3])
     return str(row.get("work_kind") or row.get("live_stage") or "unknown")
-
-
-def _failed(status: Any, exit_code: Any) -> bool:
-    if exit_code not in {None, 0}:
-        return True
-    return str(status or "").lower() not in {"ok", "success", "completed", "pass", "passed"}
 
 
 def _median(values: list[float]) -> float | None:

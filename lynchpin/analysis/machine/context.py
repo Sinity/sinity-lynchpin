@@ -201,6 +201,7 @@ def _work_observation_windows(
     del start, end
     from lynchpin.analysis.machine.sql import latest_machine_rows
     from lynchpin.substrate.connection import connect, substrate_path
+    from lynchpin.substrate.work_observations import run_succeeded
 
     sql = f"""
         SELECT source, source_id, work_kind, project, command, cwd, started_at, ended_at,
@@ -220,7 +221,7 @@ def _work_observation_windows(
             ended_at = row[6] if duration_s <= 0 else row[6] + timedelta(seconds=duration_s)
         command = tuple(str(part) for part in (row[4] or ()))
         summary = " ".join(command) if command else str(row[0])
-        if row[9] and row[9] != "success":
+        if row[9] and not run_succeeded(row[9], row[10]):
             summary = f"{summary} ({row[9]})"
         result.append(WorkloadWindow(
             source=str(row[0]),
