@@ -20,7 +20,7 @@ from ..sources.personal_signals import (
     spotify_daily_path,
 )
 from .exports_materialize import spotify_streams_path
-from .manifest_windows import merge_manifest_covered_dates
+from .manifest_windows import logical_history_end, merge_manifest_covered_dates
 from ._manifest import (
     atomic_write_indexed_ndjson,
     atomic_write_ndjson,
@@ -342,7 +342,7 @@ def _personal_daily_signal_rows_with_inputs() -> tuple[list[SignalRow], tuple[Pa
     if not bounds:
         return [], ()
     start = min(first for first, _last in bounds if first is not None)
-    end = max(last for _first, last in bounds if last is not None) + timedelta(days=1)
+    end = min(max(last for _first, last in bounds if last is not None) + timedelta(days=1), logical_history_end())
     _capture_daily_signal_inputs(audit_by_name, start, end)
     rows = _window_personal_daily_signal_rows(start, end, audit_by_name)
     source_counts = Counter(source for source, *_ in rows)

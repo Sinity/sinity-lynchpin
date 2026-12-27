@@ -8,6 +8,18 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
+def logical_history_end() -> date:
+    """Exclusive end of history that can exist at the current operation's cut.
+
+    A manifest that claims a later day records coverage nobody could have
+    observed, and blocks the next append for the real one.
+    """
+    from ..core.input_snapshot import reference_time
+    from ..core.primitives import logical_date
+
+    return logical_date(reference_time()) + timedelta(days=1)
+
+
 def half_open_dates(start: date, end: date) -> tuple[date, ...]:
     days: list[date] = []
     cursor = start

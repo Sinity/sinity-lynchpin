@@ -23,13 +23,13 @@ from ._manifest import (
     replace_indexed_ndjson_tail,
     write_manifest,
 )
-from .manifest_windows import merge_manifest_covered_dates
+from .manifest_windows import logical_history_end, merge_manifest_covered_dates
 
 
 SignalRow = dict[str, Any]
 TEMPORAL_SIGNALS_SCHEMA_VERSION = 1
 # Canonical sources read by default_signal_specs; shared with preparation.
-_TEMPORAL_INPUT_PRODUCTS = (
+TEMPORAL_INPUT_PRODUCTS = (
     "activitywatch_derived", "atuin", "webhistory",
     "browser_bookmarks", "communications", "arbtt", "google_takeout",
     "sleep", "health",
@@ -200,7 +200,7 @@ def _default_window(start: date | None, end: date | None) -> tuple[date, date]:
         return today, today + timedelta(days=1)
     first = min(first for first, _last in bounds if first is not None)
     last = max(last for _first, last in bounds if last is not None)
-    return first, last + timedelta(days=1)
+    return first, min(last + timedelta(days=1), logical_history_end())
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
@@ -295,7 +295,7 @@ def _temporal_input_files(start: date, end: date) -> tuple[Path, ...]:
 
     paths: list[Path] = []
     for row in audit_materialization():
-        if row.name not in _TEMPORAL_INPUT_PRODUCTS:
+        if row.name not in TEMPORAL_INPUT_PRODUCTS:
             continue
         # Degraded coverage does not stop retained products serving the
         # detector. Record their identities and generation selectors too.
@@ -324,7 +324,7 @@ def _ensure_temporal_inputs(start: date, end: date) -> None:
             end + timedelta(days=1),
         )
 
-    for name in _TEMPORAL_INPUT_PRODUCTS:
+    for name in TEMPORAL_INPUT_PRODUCTS:
         window = activitywatch_window if name == "activitywatch_derived" else (start, end + timedelta(days=1))
         row = rows.get(name)
         if row is not None and (row.status == "ready" or row.tail_stale) and row.first_date is not None:

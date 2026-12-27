@@ -104,7 +104,7 @@ def _step(
     return PlanStep(
         product=spec.product,
         spec=spec,
-        dependencies=tuple(sorted(dependency.product for dependency in spec.dependencies)),
+        dependencies=tuple(sorted(dependency.product for dependency in spec.dependencies if dependency.required)),
         requested_window=window,
         effective_window=window,
         input_generation=generation,
@@ -253,6 +253,9 @@ def ensure_materialized(
 
     try:
         for dependency in PRODUCT_CATALOG[name].dependencies:
+            if not dependency.required:
+                # Read as retained; a plan orders it first when both change.
+                continue
             dependency_result = audit.ensure_materialized(
                 dependency.product, window=window, budget=budget, cfg=cfg
             )
@@ -325,6 +328,8 @@ def plan_materializations(
 ) -> list[PlanStep]:
     """Build the deterministic typed production plan."""
 
+    from ..materialization import OBSERVED_DAY_PRODUCTS
+
     if maintenance and window is not None:
         raise ValueError("maintenance planning and an explicit window are mutually exclusive")
     audit = _audit()
@@ -388,6 +393,11 @@ def plan_materializations(
                 action, reason, step_window = "materialize", row.reason, window
         elif row.status != "ready":
             action, reason = "materialize", row.reason
+        elif row.name in OBSERVED_DAY_PRODUCTS and (scanned_end := _unfinished_bounded_window(row, end=end)):
+            # Its inputs are unchanged, but the last bounded scan stopped
+            # short of the present, so later days are not yet known gaps.
+            step_window = max(row.first_date, scanned_end - timedelta(days=7)), end
+            action, reason = "materialize", f"bounded scan ended {scanned_end.isoformat()}"
         else:
             action, reason = "skip", "canonical product is ready"
         if action != "skip":
@@ -407,16 +417,24 @@ def plan_materializations(
                 if dependency.product in by_product
                 and (
                     by_product[dependency.product].action == "materialize"
-                    or by_product[dependency.product].status != "ready"
+                    or dependency.required and by_product[dependency.product].status != "ready"
                 )
             ]
             if producers:
-                producer_windows = [step.effective_window for step in producers]
-                step_window = (
-                    (min(item[0] for item in producer_windows if item is not None), max(item[1] for item in producer_windows if item is not None))
-                    if spec.window_policy == "bounded" and all(item is not None for item in producer_windows)
-                    else None
-                )
+                required = {dependency.product for dependency in spec.dependencies if dependency.required}
+                # An optional input's own rebuild extent says nothing about how
+                # much of this consumer changed.
+                blocking = [step for step in producers if step.product in required]
+                producer_windows = [step.effective_window for step in blocking]
+                if not blocking:
+                    step_window = _incremental_window(row, end=end) if maintenance else window
+                elif spec.window_policy == "bounded" and all(item is not None for item in producer_windows):
+                    step_window = (
+                        min(item[0] for item in producer_windows if item is not None),
+                        max(item[1] for item in producer_windows if item is not None),
+                    )
+                else:
+                    step_window = None
                 step = _step(spec, row=row, action="materialize", reason="dependency is materialized in this plan", window=step_window)
                 steps.append(step)
                 by_product[row.name] = step
@@ -452,7 +470,7 @@ def materializer_execution_waves(plan: Iterable[PlanStep]) -> tuple[tuple[PlanSt
     completed: set[str] = set()
     waves: list[tuple[PlanStep, ...]] = []
     while pending:
-        ready = [step for step in pending.values() if all(dependency not in pending or dependency in completed for dependency in step.dependencies)]
+        ready = [step for step in pending.values() if all(dependency.product not in pending for dependency in step.spec.dependencies)]
         if not ready:
             raise ValueError(f"materialization dependency cycle or unresolved producer: {', '.join(sorted(pending))}")
         wave: list[PlanStep] = []
@@ -480,6 +498,9 @@ def run_materialization_plan(
 ) -> list[PlanStep]:
     """Execute typed source steps while preserving receipts and failure policy."""
 
+    from ..materialization import require_product_writes
+
+    require_product_writes("materialization plan")
     audit = _audit()
     registry = handler_registry()
     steps = tuple(steps)
@@ -576,7 +597,10 @@ def run_materialization_plan(
             occupied = set().union(*(step.resources.exclusive for step in running.values()))
             active_products = {step.product for step in running.values()}
             for product, step in sorted(tuple(pending.items())):
-                if any(dependency in pending or dependency in active_products for dependency in step.dependencies):
+                if any(
+                    dependency.product in pending or dependency.product in active_products
+                    for dependency in step.spec.dependencies
+                ):
                     continue
                 blocked = next(
                     (dependency for dependency in step.dependencies if dependency in outcomes and outcomes[dependency].status in {"failed", "skipped", "unavailable"}),

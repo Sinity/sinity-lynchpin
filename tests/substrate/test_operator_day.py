@@ -314,3 +314,33 @@ def test_level_metrics_combine_by_mean_and_counts_by_sum():
         assert _metric_uses_mean(metric), metric
     for metric in ("steps", "sleep_minutes", "minutes_played", "own_chars", "comment_count"):
         assert not _metric_uses_mean(metric), metric
+
+
+def test_operator_day_reader_separates_unknown_from_zero(tmp_path):
+    """Stored counters are NOT NULL, so older generations also hold these zeros."""
+    from lynchpin.analysis.operator_daily import OperatorDay, carry_failed_sources
+    from lynchpin.substrate.connection import apply_schema, connect
+    from lynchpin.substrate.personal import load_operator_day_rows, promote_operator_day_rows
+    from lynchpin.substrate.readers_signals import load_operator_day_lag_correlation
+
+    first = date(2026, 5, 1)
+    rows = [
+        OperatorDay(date=first, git_commits=0, keylog_keypresses=0, sources_present=frozenset({"git"})),
+        *(OperatorDay(date=first + timedelta(days=n), git_commits=n, keylog_keypresses=10 * n,
+                      sources_present=frozenset({"git", "keylog"})) for n in (1, 2, 3)),
+    ]
+    with connect(tmp_path / "sub.duckdb") as conn:
+        apply_schema(conn)
+        promote_operator_day_rows(conn, refresh_id="r1", rows=rows)
+        got = load_operator_day_rows(conn, refresh_id="r1", columns=["git_commits", "keylog_keypresses"])
+        correlation = load_operator_day_lag_correlation(
+            conn, refresh_id="r1", metric_a="git_commits", metric_b="keylog_keypresses", lag=0)
+        predecessor = load_operator_day_rows(conn, refresh_id="r1")
+        rebuilt = [OperatorDay(date=row.date) for row in rows]
+        carry_failed_sources(rebuilt, ["keylog"], predecessor)
+        # A carried row must still fit the NOT NULL columns.
+        assert promote_operator_day_rows(conn, refresh_id="r2", rows=rebuilt) == 4
+    assert got[0] == {"git_commits": 0, "keylog_keypresses": None}
+    assert got[1] == {"git_commits": 1, "keylog_keypresses": 10}
+    assert correlation[1] == 3
+    assert [row.has_source("keylog") for row in rebuilt] == [False, True, True, True]

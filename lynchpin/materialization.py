@@ -181,6 +181,9 @@ READ_CONVERGENCE_FRESHNESS_SECONDS = 30.0
 # Incremental maintenance republishes this trailing span of a generation;
 # older history changes only through explicit repair operations.
 READ_CONVERGENCE_OVERLAP_DAYS = 7
+# Products whose manifests list the days that hold observations. For every
+# other product a missing day may also mean that it was never computed.
+OBSERVED_DAY_PRODUCTS = frozenset({"webhistory", "atuin", "irc", "personal_daily_signals"})
 # The one route that advances the published substrate.
 CONVERGE_COMMAND = ("agentctl", "job", "start", "--if-idle", "--json", "lynchpin", "converge")
 _READ_CONVERGENCE_LOCK = Lock()
@@ -317,7 +320,9 @@ class SubstrateReadFreshness:
         }
 
 
-_PREPARED_PRODUCT_READS: ContextVar[bool] = ContextVar("prepared_product_reads", default=False)
+ProductReadMode = Literal["converge", "prepared", "observed"]
+_PRODUCT_READ_MODE: ContextVar[ProductReadMode] = ContextVar("product_read_mode", default="converge")
+_LIMITED_READS: ContextVar[list["MaterializationResult"] | None] = ContextVar("limited_product_reads", default=None)
 
 
 @contextmanager
@@ -327,11 +332,81 @@ def prepared_product_reads():
     Promotion enters this after its materialization plan. Unavailable or stale
     inputs remain failed reads; this boundary never turns them into readiness.
     """
-    token = _PREPARED_PRODUCT_READS.set(True)
+    token = _PRODUCT_READ_MODE.set("prepared")
     try:
         yield
     finally:
-        _PREPARED_PRODUCT_READS.reset(token)
+        _PRODUCT_READ_MODE.reset(token)
+
+
+@contextmanager
+def observed_product_reads():
+    """Answer from what exists, never refreshing or requesting a refresh.
+
+    An existing product that is stale or partial is served as
+    ``coverage_bound`` with the time it was built. The yielded list collects
+    every stale, partial or unavailable read, so the caller can label its
+    answer. An enclosing prepared read stays strict.
+    """
+    limited: list[MaterializationResult] = []
+    mode = _PRODUCT_READ_MODE.get()
+    mode_token = _PRODUCT_READ_MODE.set("prepared" if mode == "prepared" else "observed")
+    limited_token = _LIMITED_READS.set(limited)
+    try:
+        yield limited
+    finally:
+        _LIMITED_READS.reset(limited_token)
+        _PRODUCT_READ_MODE.reset(mode_token)
+
+
+def require_product_writes(operation: str) -> None:
+    """Refuse a writer reached from a read that promised not to start one."""
+    if _PRODUCT_READ_MODE.get() == "observed":
+        raise MaterializationError(operation, reason="a read-only request cannot start a refresh")
+
+
+def _observe_product(
+    name: str, *, window: tuple[date, date] | None, cfg: LynchpinConfig
+) -> MaterializationResult:
+    if name == "evidence_graph_substrate":
+        result = _ensure_substrate_materialized_for_read(window=window)
+    else:
+        result = _ensure_materialized_typed(name, window=window, budget="manual", cfg=cfg)
+        if name == "activitywatch_derived" and result.status == "ready":
+            # The derivative can match its index while the index is behind
+            # the native events, so its own identity alone is not freshness.
+            upstream = _observe_product("activitywatch_event_index", window=window, cfg=cfg)
+            if upstream.status != "ready":
+                result = replace(result, status="coverage_bound", reason=f"activitywatch_event_index: {upstream.reason}")
+        if result.status in {"blocked", "failed"}:
+            row = _audit_one(name, cfg=cfg)
+            if _product_is_readable(row):
+                result = _materialization_result(
+                    # Describe the days the retained product holds; its status
+                    # and reason already say that it is not current.
+                    replace(row, status="ready"), status="coverage_bound", changed=False,
+                    reason=f"serving the existing product without refreshing it: {row.reason}",
+                    started=datetime.now(timezone.utc), window=window,
+                )
+    collected = _LIMITED_READS.get()
+    if collected is not None and result.status != "ready" and all(
+        (item.name, item.reason) != (result.name, result.reason) for item in collected
+    ):
+        collected.append(result)
+    return result
+
+
+def _product_is_readable(row: MaterializedDataset) -> bool:
+    """Whether a retained local product exists in full, whatever its age."""
+    from .materializers.catalog import PRODUCT_CATALOG
+
+    return (
+        row.name in PRODUCT_CATALOG
+        and row.status != "missing"
+        and bool(row.materialized_paths)
+        and all(path.exists() for path in row.materialized_paths)
+        and bool(_first_manifest(row.materialized_paths))
+    )
 
 
 def ensure_materialized(
@@ -346,9 +421,21 @@ def ensure_materialized(
     if budget not in {"inline", "manual"}:
         raise ValueError(f"unsupported materialization budget: {budget}")
     cfg = cfg or get_config()
-    if _PREPARED_PRODUCT_READS.get():
+    mode = _PRODUCT_READ_MODE.get()
+    if mode == "observed":
+        if force:
+            require_product_writes(name)
+        return _observe_product(name, window=window, cfg=cfg)
+    if mode == "prepared":
         row = _audit_one(name, cfg=cfg)
         closed_window = name == "activitywatch_derived" and window is not None and window[1] <= logical_date(datetime.now().astimezone())
+        current = row.status == "ready" and not force
+        if current and not _materialized_enough_for_window(row, window) and _gaps_are_known(row, window):
+            return _materialization_result(
+                row, status="coverage_bound", changed=False,
+                reason=f"{row.reason}; days without a capture stay absent",
+                started=datetime.now(timezone.utc), window=window,
+            )
         ready = not force and (row.status == "ready" or row.tail_stale and closed_window) and _materialized_enough_for_window(row, window, just_refreshed=closed_window and row.tail_stale)
         return _materialization_result(
             row, status="ready" if ready else "failed", changed=False,
@@ -922,6 +1009,7 @@ def _latest_full_build(conn: Any) -> dict[str, Any] | None:
 
 def request_convergence() -> dict[str, Any]:
     """Ask AgentCTL to run the converge operation unless one is already active."""
+    require_product_writes("converge")
     try:
         result = subprocess.run(
             CONVERGE_COMMAND, capture_output=True, text=True, timeout=60, check=False
@@ -945,8 +1033,9 @@ def _ensure_substrate_materialized_for_read(
     """Serve the published generation and request convergence when stale.
 
     Reads never build a generation in-process. A stale window starts the
-    AgentCTL ``converge`` operation (at most one at a time) and the read is
-    answered from the published generation, labelled with its publication time.
+    AgentCTL ``converge`` operation (at most one at a time), except inside
+    ``observed_product_reads``. Either way the read is answered from the
+    published generation, labelled with its publication time.
     """
     from .substrate.connection import substrate_path
 
@@ -967,7 +1056,13 @@ def _ensure_substrate_materialized_for_read(
             "evidence_graph_substrate", "ready", False, freshness.reason,
             _elapsed_ms(started), (substrate_path(),), high_water, coverage,
         )
-    if freshness.convergeable:
+    if _PRODUCT_READ_MODE.get() == "observed":
+        requested = (
+            f"read only; refresh with `{' '.join(CONVERGE_COMMAND)}`"
+            if freshness.convergeable
+            else "converge cannot republish this window"
+        )
+    elif freshness.convergeable:
         convergence = request_convergence()
         coverage["convergence"] = convergence
         requested = (
@@ -1121,6 +1216,19 @@ def _materialized_enough_for_window(
     return True
 
 
+def _gaps_are_known(row: MaterializedDataset, window: tuple[date, date] | None) -> bool:
+    """Whether every requested day was scanned, so absent days are capture gaps.
+
+    Only valid for an input-current product. A manifest with a ``window_end``
+    came from a bounded scan and says nothing about later days; without one
+    the whole input was read.
+    """
+    if window is None or row.name not in OBSERVED_DAY_PRODUCTS or row.last_date is None or row.computed_windows:
+        return False
+    scanned_end = _date_from_iso(_first_manifest(row.materialized_paths).get("window_end"))
+    return scanned_end is None or window[1] <= max(scanned_end, row.last_date + timedelta(days=1))
+
+
 def _can_read_stale_github_context(row: MaterializedDataset, window: tuple[date, date] | None) -> bool:
     if row.name != "github_context":
         return False
@@ -1152,6 +1260,8 @@ def _source_high_water(row: MaterializedDataset) -> dict[str, str | int | float 
         "latest_product_mtime": latest_product,
     }
     manifest = _first_manifest(row.materialized_paths)
+    built = manifest.get("materialized_at")
+    high_water["materialized_at"] = str(built) if built else None
     if manifest:
         high_water["input_file_count"] = _int_or_none(manifest.get("input_file_count"))
         input_latest = manifest.get("input_latest_mtime")

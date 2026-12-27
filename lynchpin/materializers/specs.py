@@ -69,6 +69,12 @@ class ArtifactRef:
 
 @dataclass(frozen=True)
 class Dependency:
+    """An input product that a plan prepares before its consumer.
+
+    A required input that fails blocks the consumer. An optional one only
+    orders the two: the consumer then reads whatever that product retained.
+    """
+
     product: str
     required: bool = True
 

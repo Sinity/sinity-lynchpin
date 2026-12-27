@@ -864,3 +864,68 @@ def test_lynchpin_query_dsl_entity_returns_one_copy_per_row(
     assert result["data"]["rows"] == [["a", "new"]]
     assert result["data"]["serving"]["entity_refresh_id"] == "new"
     assert result["data"]["grain"]["commit_fact"]["history"] == "resolved"
+
+
+def test_no_read_action_starts_a_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clients and the gateway admit ``read`` actions as free of side effects."""
+    setup_substrate(tmp_path, monkeypatch)
+    from lynchpin import materialization
+    from lynchpin.materializers import production
+    from lynchpin.mcp.registry import PUBLIC_TOOLS
+    from lynchpin.mcp.tools import public
+
+    started: list[str] = []
+    monkeypatch.setattr(materialization, "request_convergence", lambda: started.append("converge") or {})
+    monkeypatch.setattr(production, "handler_registry", lambda: started.append("materializer") or pytest.fail("writer"))
+    materialization._READ_CONVERGENCE_CACHE.clear()
+    window = {"start": "2020-01-01", "end": "2020-01-05"}
+    modes: dict[str, str] = {}
+    ensure = materialization.ensure_materialized
+
+    def observe(name, **kwargs):
+        modes[action.name] = materialization._PRODUCT_READ_MODE.get()
+        return ensure(name, **kwargs)
+
+    monkeypatch.setattr(materialization, "ensure_materialized", observe)
+    checked = 0
+    for tool in PUBLIC_TOOLS:
+        for action in tool.actions:
+            if action.effect_mode != "read":
+                continue
+            checked += 1
+            arguments = {key: value for key, value in window.items() if key in action.parameters}
+            if tool.name == "lynchpin_query":
+                spec = {"mode": "sql", "sql": "SELECT 1"} if action.name == "sql" else {"entity": "commits"}
+                public.lynchpin_query(spec)
+            elif tool.name == "lynchpin_catalog":
+                public.lynchpin_catalog()
+            elif tool.name == "lynchpin_status":
+                public.lynchpin_status(view=action.name, **arguments)
+            else:
+                for view in action.views or (None,):
+                    call = {"action": action.name, **({"view": view} if view else {})}
+                    getattr(public, tool.name)(**call, **({} if view == "trend" else arguments))
+    assert checked > 20
+    assert started == []
+    assert {"dsl", "sql", "media", "health"} <= modes.keys()
+    assert set(modes.values()) == {"observed"}
+
+
+def test_stale_read_carries_the_time_its_data_was_published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import date, datetime
+
+    from lynchpin import materialization
+
+    setup_substrate(tmp_path, monkeypatch)
+    freshness = materialization.SubstrateReadFreshness(
+        None, False, "inputs changed", "fp", True, "served", (date(2020, 1, 1), date(2020, 2, 1)),
+        published_at=datetime(2020, 2, 1, 4, 0),
+    )
+    monkeypatch.setattr(materialization, "substrate_read_freshness", lambda **_kwargs: freshness)
+    from lynchpin.mcp.tools.public import lynchpin_personal
+
+    result = lynchpin_personal(action="health", view="trend")
+    caveat = result["meta"]["materialization_caveats"][0]
+    assert caveat["status"] == "coverage_bound"
+    assert caveat["source_high_water"]["published_at"] == "2020-02-01T04:00:00"
+    assert "agentctl job start" in caveat["reason"]

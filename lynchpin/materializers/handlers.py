@@ -34,6 +34,7 @@ from ..ingest.google_takeout_products import materialize_google_takeout_products
 from ..ingest.gmail_takeout_materialize import materialize_gmail_events
 from ..ingest.health_coverage_materialize import materialize_health_coverage
 from ..ingest.irc_materialize import materialize_irc_events
+from ..ingest.manifest_windows import logical_history_end
 from ..ingest.machine_materialize import materialize_machine_telemetry
 from ..ingest.personal_signals_materialize import materialize_personal_daily_signals, materialize_spotify_daily
 from ..ingest.sleep_productivity_materialize import materialize_sleep_productivity
@@ -130,6 +131,10 @@ def run_source_handler(context: StepContext) -> Any:
     if name == "activitywatch_derived" and window is not None:
         window = activitywatch_derived_refresh_window(window)
     if name in _WINDOWED and window is not None:
+        history_end = logical_history_end()
+        if window[0] >= history_end:
+            raise MaterializationError(name, reason=f"window {window[0]}..{window[1]} starts after the present")
+        window = window[0], min(window[1], history_end)
         kwargs.update(start=window[0], end=window[1])
     if name == "temporal_signals" and context.runtime.get("refresh_id") is not None:
         # Explicit plans own their upstream refreshes and failure decisions.

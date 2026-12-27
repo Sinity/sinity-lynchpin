@@ -162,6 +162,9 @@ def analyze(
         else:
             # No coverage info available — fall back to full row set.
             covered_rows = list(rows)
+        if source == "machine":
+            # No bounds exist here, but the builder records each captured day.
+            covered_rows = [r for r in covered_rows if r.has_source("machine")]
 
         values = [(r, fn(r)) for r in covered_rows if fn(r) is not None]
         if len(values) < 20:

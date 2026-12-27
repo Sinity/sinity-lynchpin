@@ -42,7 +42,7 @@ def test_prepared_product_reads_never_start_a_writer(monkeypatch, status, expect
         assert result.status == expected
         assert result.changed is False
         assert materialization.ensure_materialized("activitywatch_derived", force=True).status == "failed"
-    assert not materialization._PREPARED_PRODUCT_READS.get()
+    assert materialization._PRODUCT_READ_MODE.get() == "converge"
 
 
 def test_operator_daily_refuses_failed_product_before_reading(monkeypatch):
@@ -674,3 +674,110 @@ def test_prepared_health_audit_does_not_recheck_live_day_mtime(tmp_path):
             assert materialization.ensure_materialized("health_coverage", cfg=cfg).status == "ready"
     with materialization.prepared_product_reads():
         assert materialization.ensure_materialized("health_coverage", cfg=cfg).status == "failed"
+
+
+def _retained_product(tmp_path: Path, name: str, **fields):
+    """A complete product on disk whose manifest says when it was built."""
+    import json
+    from dataclasses import replace
+
+    data, manifest = tmp_path / f"{name}.ndjson", tmp_path / f"{name}.manifest.json"
+    data.write_text("{}\n")
+    manifest.write_text(json.dumps({"materialized_at": "2026-08-02T04:00:00+02:00", **fields.pop("manifest", {})}))
+    return replace(_row(name, last=date(2026, 8, 3)), materialized_paths=(data, manifest), **fields)
+
+
+@pytest.fixture
+def forbid_writers(monkeypatch):
+    from lynchpin.materializers import production
+
+    def refuse(*_args, **_kwargs):
+        pytest.fail("a read-only request started a refresh")
+
+    monkeypatch.setattr(production, "handler_registry", refuse)
+    monkeypatch.setattr(materialization, "request_convergence", refuse)
+    materialization._READ_CONVERGENCE_CACHE.clear()
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("unchanged old source", "ready"),
+    ("fresh but partial", "coverage_bound"),
+    ("failed refresh", "coverage_bound"),
+    ("never built", "blocked"),
+])
+def test_observed_read_labels_what_exists(monkeypatch, tmp_path, forbid_writers, case, expected):
+    days = (date(2026, 8, 1), date(2026, 8, 3))
+    row = {
+        "unchanged old source": lambda: _retained_product(
+            tmp_path, "webhistory", covered_dates=(days[0], date(2026, 8, 2), days[1])),
+        "fresh but partial": lambda: _retained_product(tmp_path, "webhistory", covered_dates=days),
+        # The refresh raised, so the previous product is still selected but
+        # its recorded inputs no longer match.
+        "failed refresh": lambda: _retained_product(
+            tmp_path, "webhistory", covered_dates=days, status="partial", reason="built from older inputs"),
+        "never built": lambda: _row("webhistory", last=None, status="missing"),
+    }[case]()
+    monkeypatch.setattr(materialization, "_audit_one", lambda *_args, **_kwargs: row)
+    window = (date(2026, 8, 1), date(2026, 8, 4))
+
+    with materialization.observed_product_reads() as limited:
+        result = materialization.ensure_materialized("webhistory", window=window)
+
+    assert result.status == expected
+    assert result.changed is False
+    assert [item.status for item in limited] == ([] if expected == "ready" else [expected])
+    if expected == "coverage_bound":
+        assert result.source_high_water["materialized_at"] == "2026-08-02T04:00:00+02:00"
+        assert result.coverage["covered_days"] == 2
+        assert result.coverage["requested_days"] == 3
+        assert result.coverage["fully_covers_requested_window"] is False
+
+
+def test_observed_read_reports_an_index_behind_its_native_events(monkeypatch, tmp_path, forbid_writers):
+    rows = {
+        "activitywatch_derived": _retained_product(tmp_path, "activitywatch_derived"),
+        "activitywatch_event_index": _retained_product(
+            tmp_path, "activitywatch_event_index", status="partial", reason="native events are newer"),
+    }
+    monkeypatch.setattr(materialization, "_audit_one", lambda name, **_kwargs: rows[name])
+    with materialization.observed_product_reads():
+        result = materialization.ensure_materialized("activitywatch_derived")
+    assert result.status == "coverage_bound"
+    assert "native events are newer" in result.reason
+
+
+def test_observed_reads_refuse_direct_writers_and_stay_strict_when_prepared(monkeypatch, tmp_path):
+    from lynchpin.core.errors import MaterializationError
+    from lynchpin.materializers import production
+
+    stale = _retained_product(tmp_path, "webhistory", status="partial")
+    monkeypatch.setattr(materialization, "_audit_one", lambda *_args, **_kwargs: stale)
+    with materialization.observed_product_reads():
+        for write in (
+            lambda: production.run_materialization_plan(()),
+            lambda: materialization.require_product_writes("converge"),
+            lambda: materialization.ensure_materialized("webhistory", force=True),
+        ):
+            with pytest.raises(MaterializationError, match="read-only request"):
+                write()
+    with materialization.prepared_product_reads(), materialization.observed_product_reads():
+        assert materialization.ensure_materialized("webhistory").status == "failed"
+
+
+@pytest.mark.parametrize("name, manifest, end, expected", [
+    ("irc", {}, date(2026, 8, 6), "coverage_bound"),
+    ("personal_daily_signals", {}, date(2026, 8, 6), "coverage_bound"),
+    ("irc", {"window_end": "2026-08-06"}, date(2026, 8, 6), "coverage_bound"),
+    # A bounded scan says nothing about the days after it.
+    ("irc", {"window_end": "2026-08-04"}, date(2026, 8, 6), "failed"),
+    # A missing derived day means it was never computed.
+    ("activitywatch_derived", {}, date(2026, 8, 3), "failed"),
+])
+def test_prepared_read_separates_capture_gaps_from_unprepared_days(monkeypatch, tmp_path, name, manifest, end, expected):
+    row = _retained_product(
+        tmp_path, name, manifest=manifest, covered_dates=(date(2026, 8, 1), date(2026, 8, 3)))
+    monkeypatch.setattr(materialization, "_audit_one", lambda *_args, **_kwargs: row)
+    with materialization.prepared_product_reads():
+        # The request also starts before the first capture.
+        result = materialization.ensure_materialized(name, window=(date(2026, 7, 1), end))
+    assert result.status == expected

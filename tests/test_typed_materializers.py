@@ -711,3 +711,47 @@ def test_substack_production_handler_accepts_the_archive_contract(monkeypatch, t
     result = handlers.run_source_handler(StepContext(step, {}, {"window": (date(2026, 1, 1), date(2026, 1, 2))}))
     assert result["row_count"] == 1
     assert PRODUCT_CATALOG["substack"].window_policy == "unbounded"
+
+
+def test_optional_input_orders_its_consumer_without_blocking_it(monkeypatch) -> None:
+    from lynchpin.core.errors import MaterializationError
+    from lynchpin.materializers import production
+
+    consumer = replace_step(spec("consumer"), dependencies=(Dependency("source", required=False),))
+    steps = tuple(
+        ConvergencePlanner((spec("source"), consumer)).plan(ConvergenceRequest((name,))).steps[-1]
+        for name in ("consumer", "source")
+    )
+    assert [[step.product for step in wave] for wave in materializer_execution_waves(steps)] == [["source"], ["consumer"]]
+    calls: list[str] = []
+
+    def source(_context):
+        calls.append("source")
+        raise RuntimeError("source offline")
+
+    receipts: list[tuple[str, str]] = []
+    production_harness(monkeypatch, [
+        ("test:source", source), ("test:consumer", lambda _context: calls.append("consumer")),
+    ], receipts)
+    with pytest.raises(MaterializationError, match="failed or skipped for source;"):
+        production.run_materialization_plan(steps, continue_on_error=True)
+    assert calls == ["source", "consumer"]
+    assert ("consumer", "ok") in receipts
+
+
+def test_products_are_never_computed_past_the_logical_present(monkeypatch) -> None:
+    from datetime import timedelta
+
+    from lynchpin.core.errors import MaterializationError
+    from lynchpin.ingest.manifest_windows import logical_history_end
+    from lynchpin.materializers import handlers
+
+    end = logical_history_end()
+    windows = []
+    monkeypatch.setitem(handlers._SOURCE_HANDLERS, "irc", lambda **kwargs: windows.append((kwargs["start"], kwargs["end"])))
+    step = ConvergencePlanner((PRODUCT_CATALOG["irc"],)).plan(ConvergenceRequest(("irc",))).steps[0]
+    handlers.run_source_handler(handlers.StepContext(step, {}, {"window": (end - timedelta(days=3), end + timedelta(days=2))}))
+    assert windows == [(end - timedelta(days=3), end)]
+    with pytest.raises(MaterializationError, match="after the present"):
+        handlers.run_source_handler(handlers.StepContext(step, {}, {"window": (end, end + timedelta(days=2))}))
+    assert len(windows) == 1

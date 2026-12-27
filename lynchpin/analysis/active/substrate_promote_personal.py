@@ -64,18 +64,25 @@ def promote_personal_sources(
         promote_title_classifications_from_path,
     )
 
-    def ensure_input_product(name: str, *, window: tuple[date, date] | None = None) -> None:
+    def ensure_input_product(name: str, *, window: tuple[date, date] | None = None) -> str | None:
+        """Require a prepared product; return a note when days hold no capture."""
         from lynchpin.materialization import ensure_materialized
 
         product_start = window_start
         if name in {"activity_content", "personal_daily_signals"}:
             product_start = partition_window_start or window_start
         result = ensure_materialized(name, window=window or (product_start, window_end))
-        if result.status not in {"ready", "updated"}:
+        if result.status not in {"ready", "updated", "coverage_bound"}:
             raise RuntimeError(
                 f"{name} materialization unavailable for promotion: "
                 f"{result.status}: {result.reason}"
             )
+        if result.status != "coverage_bound":
+            return None
+        return (
+            f"{result.coverage.get('covered_days')} of {result.coverage.get('requested_days')} "
+            "days hold a capture; the others are absent, not zero"
+        )
 
     # ── sinnix_generation: best-effort promotion from activation JSONL ───
     if selection.includes(SOURCE_SINNIX_GENERATION):
@@ -432,7 +439,7 @@ def promote_personal_sources(
     # ── personal_daily_signal: normalized daily metrics for canonical products
     if selection.includes(SOURCE_PERSONAL_DAILY_SIGNAL):
         try:
-            ensure_input_product("personal_daily_signals")
+            coverage_note = ensure_input_product("personal_daily_signals")
             from lynchpin.sources.personal_signals import iter_personal_daily_signals
 
             signal_rows = [
@@ -455,7 +462,7 @@ def promote_personal_sources(
                 refresh_id=refresh_id,
                 source=SOURCE_PERSONAL_DAILY_SIGNAL,
                 status="ok" if signal_rows else "empty",
-                reason=None if signal_rows else "no daily personal-source signals in window",
+                reason=coverage_note if signal_rows else "no daily personal-source signals in window",
                 row_count=counts["personal_daily_signal"],
                 window_start=partition_start,
                 window_end=window_end,

@@ -201,8 +201,11 @@ Schema setup applies metadata, migrations, tables, indexes and views in one owne
 
 ## Freshness and convergence
 
-Read paths may converge an owned materialized product when its contract permits
-bounded rebuilding. The substrate has one convergence route: the AgentCTL
+CLI, library and MCP `converge` reads may refresh an owned materialized product
+when its contract permits bounded rebuilding. An MCP action declared `read`
+never starts a refresh or `converge`: it serves what exists, and each input
+that is stale, partial or missing appears in `meta.materialization_caveats`
+with its reason, coverage and original build or publication time. The substrate has one convergence route: the AgentCTL
 `converge` operation. An unpinned substrate read compares the published
 generation with current inputs for the requested window
 (`substrate_read_freshness`): a full-scope graph build must cover the window,
@@ -216,6 +219,14 @@ repair operation. Reads never build a generation in-process, and a short
 freshness interval single-flights identical checks. Explicit refresh-pinned
 reads remain immutable. Status surfaces report whether a result is ready,
 degraded, missing, or stale and preserve the reason.
+Browser, shell and IRC history and the daily signals list the days that hold
+observations. When such a product is current and its last scan reached the
+requested end, a missing day is a capture gap: promotion records the coverage
+and leaves the day absent. For every other product a missing day may mean it
+was never computed, and promotion refuses it. No product window extends past
+the current logical day. Operator-day counters are stored as `0` when their
+source was not observed; readers return null unless `sources_present` names it.
+Raw SQL must apply that test itself.
 Typed-table selection retains validated rows from degraded partitions while
 preserving their source caveats. The newest status for a partition controls
 eligibility: an error, unavailable, partial, or unknown status cannot reuse an

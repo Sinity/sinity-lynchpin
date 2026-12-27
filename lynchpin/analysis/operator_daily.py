@@ -32,6 +32,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, Optional, TypeVar
 
 from ..core.coverage import CoverageBounds
+from ..substrate.personal import OPERATOR_DAY_SOURCE_FIELDS
 
 logger = logging.getLogger(__name__)
 
@@ -220,47 +221,6 @@ _COVERAGE_KEY: dict[str, str | None] = {
     "mood": None,
     "web_category": None,
     "machine": None,
-}
-
-
-# OperatorDay fields each fill label writes. A failed source is reset to these
-# defaults on every day so a partial fill never leaves half-written values.
-_SOURCE_FIELDS: dict[str, tuple[str, ...]] = {
-    "activitywatch": (
-        "aw_active_hours", "aw_deep_work_min", "aw_fragmentation", "aw_dominant_project",
-        "aw_outage_hours", "aw_presence_active_hours", "aw_presence_typing_hours",
-        "aw_presence_data_gap_hours",
-    ),
-    "git": ("git_commits", "git_lines_added", "git_lines_deleted", "git_repos_active"),
-    "svn": ("svn_commits", "svn_files_changed"),
-    "health": (
-        "stress_mean", "stress_min", "stress_max", "hr_mean_bpm", "hr_resting_bpm",
-        "hrv_sdnn", "hrv_rmssd", "steps", "spo2_pct", "skin_temp_c",
-    ),
-    "sleep": ("sleep_hours", "sleep_score"),
-    "substance": ("substance_doses", "substance_mg_by_name", "substance_unique_count"),
-    "wykop": ("wykop_comments", "wykop_own_chars"),
-    "reddit": ("reddit_comments", "reddit_own_words"),
-    "sms": ("sms_sent", "sms_received"),
-    "messenger": ("messenger_sent", "messenger_received"),
-    "outlook": ("outlook_inbox", "outlook_sent"),
-    "web": ("web_visits", "web_unique_domains", "web_github_visits", "web_social_visits"),
-    "terminal": ("shell_commands",),
-    "irc": ("irc_conversations", "irc_lines"),
-    "spotify": ("spotify_hours",),
-    "keylog": (
-        "keylog_keypresses", "keylog_sessions", "keylog_keybind_uses", "keylog_unique_keybinds",
-        "keylog_keybind_families", "keylog_top_keybind_family", "keylog_top_keybind_family_uses",
-    ),
-    "machine": (
-        "machine_kill_events", "machine_peak_memory_psi_some_avg10", "machine_peak_io_psi_some_avg10",
-    ),
-    "clipboard": ("clipboard_entries",),
-    "raw_log": ("raw_log_entries",),
-    "samsung_binning": ("samsung_stress_bins", "samsung_hrv_bins"),
-    "weather": ("weather_temp_mean", "weather_precip_mm", "weather_sunshine_hours", "weather_cloud_pct"),
-    "mood": ("mood_sentiment", "mood_dominant_emotion", "mood_message_count"),
-    "web_category": ("web_nsfw_share", "web_distraction_ratio", "web_top_category"),
 }
 
 
@@ -466,6 +426,24 @@ def _no_overlap(req_start: date, req_end: date, data_start: date, data_end: date
     return req_start > data_end or req_end <= data_start
 
 
+# Complete event logs, which only return days with events, and their coverage
+# keys. A captured day without events is a real zero for these. Continuous
+# captures can stop unnoticed, so their silent days stay unknown.
+_COMPLETE_LOG_COVERAGE = {
+    "git": "git_baseline", "svn": "svn", "wykop": "wykop", "reddit": "reddit",
+    "messenger": "fbmessenger", "substance": "substance",
+}
+
+
+def _mark_quiet_days(ctx: _FillContext) -> None:
+    bounds = ctx.bounds.get(_COMPLETE_LOG_COVERAGE.get(ctx.source, ""))
+    if bounds is None or bounds.first is None or bounds.last is None:
+        return
+    for day in ctx.rows:
+        if bounds.first <= day <= bounds.last:
+            ctx.present[day].add(ctx.source)
+
+
 def _try_fill(ctx: _FillContext, source: str, fn: Callable[[], None]) -> None:
     """Run a fill helper with graceful degradation.
 
@@ -476,13 +454,14 @@ def _try_fill(ctx: _FillContext, source: str, fn: Callable[[], None]) -> None:
     ctx.source = source
     try:
         fn()
+        _mark_quiet_days(ctx)
     except Exception as exc:
         logger.warning("operator_daily: source %r failed, skipping: %s", source, exc)
         ctx.failed[source] = f"{type(exc).__name__}: {exc}"
         defaults = OperatorDay(date=ctx.start)
         for day, row in ctx.rows.items():
             ctx.present[day].discard(source)
-            for name in _SOURCE_FIELDS.get(source, ()):
+            for name in OPERATOR_DAY_SOURCE_FIELDS.get(source, ()):
                 setattr(row, name, getattr(defaults, name))
 
 
@@ -916,8 +895,11 @@ def _fill_clipboard(ctx: _FillContext) -> None:
 def _fill_irc(ctx: _FillContext) -> None:
     from ..sources.irc_raw import daily_irc_activity
 
-    _require_product("irc", window=(ctx.start, ctx.end_exclusive))
-    for day_row in daily_irc_activity(start=ctx.start, end=ctx.end, ensure=False):
+    window = _product_read_window("irc", ctx.start, ctx.end_exclusive)
+    if window is None:
+        return
+    _require_product("irc", window=window)
+    for day_row in daily_irc_activity(start=window[0], end=window[1] - timedelta(days=1), ensure=False):
         if day_row.date in ctx.rows and ctx.mark(day_row.date):
             r = ctx.rows[day_row.date]
             r.irc_conversations = day_row.conversation_count
@@ -1037,7 +1019,7 @@ def carry_failed_sources(
     """
     import json
 
-    failed = [source for source in failed_sources if source in _SOURCE_FIELDS]
+    failed = [source for source in failed_sources if source in OPERATOR_DAY_SOURCE_FIELDS]
     if not failed:
         return
     previous = {row["date"]: row for row in predecessor_rows}
@@ -1047,15 +1029,17 @@ def carry_failed_sources(
             continue
         present = set(row.sources_present)
         for source in failed:
-            for name in _SOURCE_FIELDS[source]:
+            # A day the predecessor did not observe stays missing.
+            if source not in (old.get("sources_present") or ()):
+                continue
+            for name in OPERATOR_DAY_SOURCE_FIELDS[source]:
                 if name not in old:
                     continue
                 value = old[name]
                 if name == "substance_mg_by_name":
                     value = json.loads(value) if isinstance(value, str) else dict(value or {})
                 setattr(row, name, value)
-            if source in (old.get("sources_present") or ()):
-                present.add(source)
+            present.add(source)
         row.sources_present = frozenset(present)
         row.total_known_source_count = len(present)
 

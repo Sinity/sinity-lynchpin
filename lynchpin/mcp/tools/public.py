@@ -4,8 +4,10 @@ NOTE: do NOT add ``from __future__ import annotations`` here. FastMCP
 introspects annotations at decoration time.
 """
 
-import re
+import functools
 import inspect
+import re
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -32,6 +34,55 @@ def _tool_annotations(name: str) -> ToolAnnotations:
         readOnlyHint=spec.effect_mode == "read",
         destructiveHint=spec.effect_mode == "write",
     )
+
+
+def _public_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """Register a router and hold its ``read`` actions to reading.
+
+    The registry's effect mode is what clients and the agent gateway trust
+    when they admit a call as read-only, so it is enforced here rather than
+    left to each route: a read action serves existing products, labelled with
+    their age, and cannot start a refresh.
+    """
+    name = fn.__name__
+    signature = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def route(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        arguments = signature.bind(*args, **kwargs)
+        arguments.apply_defaults()
+        spec = PUBLIC_TOOL_BY_NAME[name]
+        action = public_action_spec(name, str(arguments.arguments.get("action")))
+        if (action or spec).effect_mode != "read":
+            return fn(*args, **kwargs)
+
+        from lynchpin.materialization import observed_product_reads
+
+        with observed_product_reads() as limited:
+            result = fn(*args, **kwargs)
+        return _label_limited_reads(result, limited)
+
+    return app.tool(annotations=_tool_annotations(name))(route)
+
+
+def _label_limited_reads(result: dict[str, Any], limited: list[Any]) -> dict[str, Any]:
+    if not limited or not isinstance(result.get("meta"), dict):
+        return result
+    caveats = list(result["meta"].get("materialization_caveats") or ())
+    known = {str(item.get("reason")) for item in caveats}
+    caveats.extend(
+        json_safe({
+            "name": item.name,
+            "status": item.status,
+            "reason": item.reason,
+            "as_of": item.source_high_water.get("published_at") or item.source_high_water.get("materialized_at"),
+            "source_high_water": item.source_high_water,
+            "coverage": item.coverage,
+        })
+        for item in limited
+        if item.reason not in known
+    )
+    return {**result, "meta": {**result["meta"], "materialization_caveats": caveats}}
 
 
 def _ok(data: Any, **meta: Any) -> dict[str, Any]:
@@ -434,7 +485,7 @@ def _query_dsl(spec: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_status"))
+@_public_tool
 def lynchpin_status(view: str = "runtime", start: str | None = None, end: str | None = None, source: str | None = None, detail: bool = False) -> dict[str, Any]:
     """Runtime/readiness/status router. view: runtime, readiness, self_check, materialization, operations, github."""
     if invalid := _mark_route("lynchpin_status", view):
@@ -486,7 +537,7 @@ def lynchpin_status(view: str = "runtime", start: str | None = None, end: str | 
     return _invalid_action("lynchpin_status", view)
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_catalog"))
+@_public_tool
 def lynchpin_catalog(
     domain: str | None = None,
     include_schema: bool = False,
@@ -520,7 +571,7 @@ def lynchpin_catalog(
     return _ok(payload, **_action_meta("lynchpin_catalog", "catalog", route="lynchpin.mcp.registry.public_tool_catalog"))
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_query"))
+@_public_tool
 def lynchpin_query(spec: dict[str, Any]) -> dict[str, Any]:
     """Read-only DSL/SQL query with optional promotion and publication pins."""
     if not isinstance(spec, dict):
@@ -598,7 +649,7 @@ def lynchpin_query(spec: dict[str, Any]) -> dict[str, Any]:
         _MATERIALIZATION_CAVEATS.reset(caveats_token)
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_evidence"))
+@_public_tool
 def lynchpin_evidence(
     action: str = "graph",
     refresh_id: str | None = None,
@@ -688,7 +739,7 @@ def lynchpin_evidence(
     return _invalid_action("lynchpin_evidence", action)
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_project"))
+@_public_tool
 def lynchpin_project(
     action: str = "repos",
     repo: str | None = None,
@@ -794,7 +845,7 @@ def lynchpin_project(
     return _invalid_action("lynchpin_project", action)
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_personal"))
+@_public_tool
 def lynchpin_personal(
     action: str = "daily",
     view: str | None = None,
@@ -885,7 +936,7 @@ def lynchpin_personal(
     return _invalid_action("lynchpin_personal", action)
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_machine"))
+@_public_tool
 def lynchpin_machine(
     action: str = "status",
     view: str | None = None,
@@ -954,7 +1005,7 @@ def lynchpin_machine(
     return _invalid_action("lynchpin_machine", action)
 
 
-@app.tool(annotations=_tool_annotations("lynchpin_ops"))
+@_public_tool
 def lynchpin_ops(
     action: str = "materialize",
     execute: bool = False,

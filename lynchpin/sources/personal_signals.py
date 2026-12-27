@@ -95,6 +95,17 @@ def iter_personal_daily_signals(
             f"canonical personal daily-signal materialization is missing: {target}. "
             "Run python -m lynchpin.cli.materialize --all."
         )
+    from .keylog import drop_unrecorded_days
+
+    yield from drop_unrecorded_days(
+        _stored_personal_daily_signals(target, start=start, end=end),
+        key=lambda row: (row.source, row.date, row.value),
+    )
+
+
+def _stored_personal_daily_signals(
+    target: Path, *, start: date | None, end: date | None,
+) -> Iterator[PersonalDailySignal]:
     handle = _open_window(target, start=start, end=end)
     with handle:
         for line in handle:

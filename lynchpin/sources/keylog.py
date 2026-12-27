@@ -11,11 +11,13 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from collections import Counter
+from collections.abc import Callable, Iterable
 import hashlib
+from itertools import groupby
 import json
 import logging
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, TypeVar
 
 from ..core.config import get_config
 from ..core.coverage import CoverageBounds
@@ -26,6 +28,7 @@ from ..core.input_snapshot import read_input_path
 from ..core.source import read_jsonl_with
 
 logger = logging.getLogger(__name__)
+_Row = TypeVar("_Row")
 
 __all__ = [
     "KeylogEvent",
@@ -40,6 +43,7 @@ __all__ = [
     "keypress_count",
     "has_coverage",
     "daily_activity",
+    "drop_unrecorded_days",
     "coverage_bounds",
     "KeylogInputTrace",
     "KeylogFileRead",
@@ -460,6 +464,10 @@ def daily_activity(
     end: date,
     ensure: bool = True,
 ) -> list[KeylogDayActivity]:
+    """Summarize each day that has events or a log of its own.
+
+    A day with neither was not captured and is omitted, not reported as zero.
+    """
     days = list(iter_dates(start, end))
     event_counts = {d: 0 for d in days}
     keypress_counts = {d: 0 for d in days}
@@ -489,8 +497,11 @@ def daily_activity(
             if ev.changed is True:
                 changed_keypress_counts[d] += 1
 
+    logged = _logged_dates()
     result = []
     for d in days:
+        if not event_counts[d] and d not in logged:
+            continue
         result.append(KeylogDayActivity(
             date=d,
             event_count=event_counts[d],
@@ -501,6 +512,30 @@ def daily_activity(
             last_ts=last_ts[d],
         ))
     return result
+
+
+def _logged_dates() -> frozenset[date]:
+    return frozenset(date.fromisoformat(path.stem) for path in log_files(ensure=False))
+
+
+def drop_unrecorded_days(
+    rows: Iterable[_Row], *, key: Callable[[_Row], tuple[str, date, float]],
+) -> Iterator[_Row]:
+    """Drop stored keylog zeros for days that have no log.
+
+    Products built before ``daily_activity`` omitted uncaptured days hold
+    all-zero rows for them. ``rows`` must be ordered by date; ``key`` returns
+    a row's source, date and value. Rows of other sources pass through.
+    """
+    logged: frozenset[date] | None = None
+    for day, group in groupby(rows, key=lambda row: key(row)[1]):
+        members = list(group)
+        values = [key(row)[2] for row in members if key(row)[0] == "keylog"]
+        if values and not any(values):
+            logged = _logged_dates() if logged is None else logged
+            if day not in logged:
+                members = [row for row in members if key(row)[0] != "keylog"]
+        yield from members
 
 
 def coverage_bounds() -> CoverageBounds | None:

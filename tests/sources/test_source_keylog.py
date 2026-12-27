@@ -33,7 +33,7 @@ def test_daily_activity_does_not_retain_each_event_timestamp(monkeypatch):
     assert rows[0].event_count == rows[0].keypress_count == rows[0].changed_keypress_count == 100
     assert rows[0].session_count == 1
     assert (keylog._instant(rows[0].last_ts) - keylog._instant(rows[0].first_ts)).total_seconds() == 99
-    assert rows[1].event_count == 0 and rows[1].first_ts is None and rows[1].last_ts is None
+    assert len(rows) == 1
 
 
 def test_daily_activity_preserves_first_equal_instant_endpoint(monkeypatch):
@@ -237,12 +237,10 @@ def test_keylog_daily_activity_scans_multi_day_window_once(monkeypatch):
     assert len(calls) == 1
     assert [row.date.isoformat() for row in rows] == [
         "2026-03-15",
-        "2026-03-16",
         "2026-03-17",
     ]
     assert rows[0].keypress_count == 1
-    assert rows[1].event_count == 0
-    assert rows[2].event_count == 1
+    assert rows[1].event_count == 1
 
 
 def test_keypress_timestamps_reuse_unchanged_files_and_refresh_appends(tmp_path, monkeypatch):
@@ -289,3 +287,27 @@ def test_keylog_readers_filter_repeated_hour_by_instant(tmp_path, monkeypatch):
     assert len(list(keylog.events(start=start, end=end, kinds={'press'}, ensure=False))) == 1
     assert len(keylog.keypress_timestamps(start=start, end=end, ensure=False)) == 1
     assert len(list(keylog.text_snapshots(start=start, end=end, ensure=False))) == 1
+
+
+def test_uncaptured_days_are_absent_and_captured_quiet_days_are_zero(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "2026-03-15.jsonl").write_text(
+        json.dumps({"ts": "2026-03-15T10:00:00Z", "event": "press", "changed": False}) + "\n")
+    (logs / "2026-03-17.jsonl").write_text("")
+    monkeypatch.setattr(keylog, "get_config", lambda: SimpleNamespace(keylog_root=tmp_path))
+
+    first = datetime(2026, 3, 15).date()
+    rows = keylog.daily_activity(start=first, end=datetime(2026, 3, 18).date())
+    assert [(row.date.day, row.event_count) for row in rows] == [(15, 1), (17, 0)]
+
+    stored = [
+        (source, first.replace(day=day), value)
+        for day in (15, 16, 17)
+        for source, value in (("health", 0.0), ("keylog", 0.0), ("keylog", 5.0 if day == 15 else 0.0))
+    ]
+    kept = list(keylog.drop_unrecorded_days(stored, key=lambda row: row))
+    assert [(row[0], row[1].day) for row in kept] == [
+        ("health", 15), ("keylog", 15), ("keylog", 15), ("health", 16),
+        ("health", 17), ("keylog", 17), ("keylog", 17),
+    ]

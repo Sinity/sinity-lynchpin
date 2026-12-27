@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import date, timedelta
 import json
 from pathlib import Path
@@ -313,10 +314,8 @@ def test_promote_without_all_uses_existing_canonical_products(monkeypatch, tmp_p
     assert "--graph-only" in forwarded["argv"]
 
 
-def test_promote_sigterm_archives_candidate_and_returns_signal_status(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from lynchpin.cli import materialize
+def _publish_prior_generation() -> dict[Path, bytes]:
+    """Publish one small generation and return its serving files."""
     from lynchpin.substrate import connection
     from lynchpin.substrate.status_manifest import (
         substrate_status_manifest_path,
@@ -347,7 +346,16 @@ def test_promote_sigterm_archives_candidate_and_returns_signal_status(
         connection.substrate_read_snapshot_path(),
         substrate_status_manifest_path(canonical),
     )
-    serving_contents = {path: path.read_bytes() for path in serving_paths}
+    return {path: path.read_bytes() for path in serving_paths}
+
+
+def test_promote_sigterm_archives_candidate_and_returns_signal_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lynchpin.cli import materialize
+    from lynchpin.substrate import connection
+
+    serving_contents = _publish_prior_generation()
     candidate_path: Path | None = None
 
     def interrupt_materialization(*_args, **_kwargs) -> list[object]:
@@ -378,8 +386,8 @@ def test_promote_sigterm_archives_candidate_and_returns_signal_status(
     receipts = list(candidate_path.parent.glob("candidate-receipt-*.json"))
     assert len(receipts) == 1
     assert json.loads(receipts[0].read_text())["status"] == "interrupted"
-    assert all(path.read_bytes() == serving_contents[path] for path in serving_paths)
-    assert connection.generation_refresh_id(canonical) == "prior"
+    assert all(path.read_bytes() == serving_contents[path] for path in serving_contents)
+    assert connection.generation_refresh_id(connection.substrate_path()) == "prior"
     assert connection.generation_refresh_id(connection.substrate_read_snapshot_path()) == "prior"
 
 
@@ -1104,3 +1112,61 @@ def test_incremental_maintenance_never_extends_published_history_backwards(capsy
     assert materialize._incremental_history_start(date(2026, 1, 30), date(2026, 1, 1)) == date(2026, 1, 30)
     assert materialize._incremental_history_start(date(2026, 1, 8), date(2026, 1, 30)) == date(2026, 1, 30)
     assert "2026-01-08..2026-01-29" in capsys.readouterr().err
+
+
+def test_rejected_run_names_what_it_replaced_and_keeps_the_rest(monkeypatch, capsys) -> None:
+    """A late-starting source with a capture gap, next to a source that fails."""
+    from lynchpin import materialization
+    from lynchpin.analysis import operator_daily
+    from lynchpin.cli import materialize
+    from lynchpin.core.config import get_config
+    from lynchpin.core.errors import MaterializationError
+    from lynchpin.ingest.irc_materialize import materialize_irc_events
+    from lynchpin.ingest.manifest_windows import logical_history_end
+    from lynchpin.materializers import ConvergencePlanner, ConvergenceRequest, handlers
+    from lynchpin.materializers.catalog import PRODUCT_CATALOG
+    from lynchpin.sources.irc_raw import irc_events_path, irc_manifest_path
+
+    serving = _publish_prior_generation()
+    for day in ("2026-01-05", "2026-01-08"):
+        log = get_config().irc_root / "_raw" / "#fixture" / f"{day}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"{day} 10:00:00\talice\thello\n")
+    retained = get_config().local_root / "atuin-previous.ndjson"
+    retained.parent.mkdir(parents=True, exist_ok=True)
+    retained.write_text("previous\n")
+
+    def fail(**_kwargs):
+        raise RuntimeError("source offline")
+
+    monkeypatch.setitem(handlers._SOURCE_HANDLERS, "atuin", fail)
+    requested = date(2026, 1, 1), logical_history_end() + timedelta(days=30)
+    plan = [
+        replace(
+            ConvergencePlanner((PRODUCT_CATALOG[name],)).plan(ConvergenceRequest((name,))).steps[0],
+            action="materialize", effective_window=requested,
+        )
+        for name in ("irc", "atuin")
+    ]
+    monkeypatch.setattr(materialize, "plan_materializations", lambda **_kwargs: plan)
+
+    with pytest.raises(MaterializationError, match="source offline"):
+        materialize.main(["--all", "--promote", "--start", "2026-01-01", "--end", "2026-01-10"])
+
+    assert {path: path.read_bytes() for path in serving} == serving
+    assert retained.read_text() == "previous\n"
+    assert "canonical products already replaced: irc" in capsys.readouterr().err
+    assert date.fromisoformat(json.loads(irc_manifest_path().read_text())["window_end"]) == logical_history_end()
+
+    # The next run reuses what the rejected one wrote, and a full read of the
+    # source leaves the days before it began and inside its gap unknown.
+    assert irc_events_path().exists()
+    materialize_irc_events()
+    monkeypatch.setattr(operator_daily, "_load_coverage_bounds", lambda: {})
+    real_try_fill = operator_daily._try_fill
+    monkeypatch.setattr(operator_daily, "_try_fill", lambda ctx, source, fn: (
+        real_try_fill(ctx, source, fn) if source == "irc" else None))
+    with materialization.prepared_product_reads():
+        build = operator_daily.build_operator_daily(date(2026, 1, 1), date(2026, 1, 10), skip_slow=True)
+    assert build.failed_sources == {}
+    assert [row.date.day for row in build.rows if row.has_source("irc")] == [5, 8]

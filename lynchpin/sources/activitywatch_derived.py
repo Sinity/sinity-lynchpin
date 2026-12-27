@@ -354,7 +354,7 @@ def _ensure_default_product(
         start_date = _date(start)
         window = (start_date, _date(end) + timedelta(days=1))
     result = ensure_materialized("activitywatch_derived", window=window)
-    if result.status not in {"ready", "updated"}:
+    if result.status not in {"ready", "updated", "coverage_bound"}:
         raise MaterializationError(
             "activitywatch_derived",
             reason=f"read window {window[0]}..{window[1]} is not current: {result.reason}",

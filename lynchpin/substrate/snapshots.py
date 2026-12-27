@@ -530,6 +530,10 @@ def raw_table_grain(conn: Any, tables: set[str]) -> dict[str, dict[str, str]]:
                 "lineage": LINEAGE_PARTITION_TABLES[table],
                 "note": "refresh_id = X holds only that partition; typed readers resolve the product at X",
             }
+            if table == "operator_day":
+                grain[table]["zeros"] = (
+                    "a counter of 0 is unknown, not zero, when its source is absent from sources_present"
+                )
         else:
             grain[table] = {
                 "history": "retained_refreshes",

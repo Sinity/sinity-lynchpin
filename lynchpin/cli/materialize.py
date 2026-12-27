@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 import inspect
 import json
@@ -140,7 +141,6 @@ def _materialize(args: argparse.Namespace, parser: argparse.ArgumentParser, wind
             start_d, end_d = _all_history_window()
             if args.history == "incremental":
                 start_d = _incremental_history_start(start_d, _published_graph_start())
-                end_d = min(end_d, logical_date(datetime.now().astimezone()) + timedelta(days=1))
                 end_d = _catch_up_end(start_d, end_d)
             args.start = start_d.isoformat()
             args.end = end_d.isoformat()
@@ -260,8 +260,9 @@ def _materialize(args: argparse.Namespace, parser: argparse.ArgumentParser, wind
     else:
         generation_context = nullcontext()
 
+    replaced: list[str] = []
     try:
-        with generation_context as generation:
+        with _name_replaced_products(replaced), generation_context as generation:
             if isinstance(generation, CandidateGeneration) and args.history == "incremental":
                 from .substrate_snapshot import _snapshot_refresh_id
 
@@ -299,6 +300,7 @@ def _materialize(args: argparse.Namespace, parser: argparse.ArgumentParser, wind
                     window=window,
                     full=args.full,
                     continue_on_error=args.promote,
+                    progress=lambda event: replaced.append(event["product"]) if event["event"] == "succeeded" else None,
                 )
             _record_incremental_phase(
                 generation,
@@ -485,6 +487,23 @@ def _candidate_context(factory: Any, **kwargs: Any) -> Any:
     if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
         return factory(**kwargs)
     return factory(**{key: value for key, value in kwargs.items() if key in parameters})
+
+
+@contextmanager
+def _name_replaced_products(replaced: list[str]) -> Iterator[None]:
+    """Name what a run that did not complete had already written.
+
+    Canonical products are kept so the next run can reuse them. They may then
+    be newer than the products and the generation that this run left alone.
+    """
+    try:
+        yield
+    except BaseException:
+        _progress(
+            "run did not complete; canonical products already replaced: "
+            + (", ".join(sorted(replaced)) or "none")
+        )
+        raise
 
 
 def _run_materialization_plan(plan: Any, **kwargs: Any) -> Any:
@@ -737,7 +756,8 @@ def _all_history_window() -> tuple[date, date]:
         )
     start = min(row.first_date for row in rows if row.first_date is not None)
     last = max(row.last_date for row in rows if row.last_date is not None)
-    return start, last + timedelta(days=1)
+    # A source may carry a future-dated record; no run can cover that day yet.
+    return start, min(last + timedelta(days=1), logical_date(datetime.now().astimezone()) + timedelta(days=1))
 
 
 if __name__ == "__main__":

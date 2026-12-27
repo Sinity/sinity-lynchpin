@@ -336,6 +336,51 @@ _OPERATOR_DAY_COLUMNS = (
 )
 
 
+# Fields each ``sources_present`` label supplies. A build resets a failed
+# source's fields to defaults; a reader uses the label to tell an unobserved
+# day from a real zero, because the stored counters are NOT NULL.
+OPERATOR_DAY_SOURCE_FIELDS: dict[str, tuple[str, ...]] = {
+    "activitywatch": (
+        "aw_active_hours", "aw_deep_work_min", "aw_fragmentation", "aw_dominant_project",
+        "aw_outage_hours", "aw_presence_active_hours", "aw_presence_typing_hours",
+        "aw_presence_data_gap_hours",
+    ),
+    "git": ("git_commits", "git_lines_added", "git_lines_deleted", "git_repos_active"),
+    "svn": ("svn_commits", "svn_files_changed"),
+    "health": (
+        "stress_mean", "stress_min", "stress_max", "hr_mean_bpm", "hr_resting_bpm",
+        "hrv_sdnn", "hrv_rmssd", "steps", "spo2_pct", "skin_temp_c",
+    ),
+    "sleep": ("sleep_hours", "sleep_score"),
+    "substance": ("substance_doses", "substance_mg_by_name", "substance_unique_count"),
+    "wykop": ("wykop_comments", "wykop_own_chars"),
+    "reddit": ("reddit_comments", "reddit_own_words"),
+    "sms": ("sms_sent", "sms_received"),
+    "messenger": ("messenger_sent", "messenger_received"),
+    "outlook": ("outlook_inbox", "outlook_sent"),
+    "web": ("web_visits", "web_unique_domains", "web_github_visits", "web_social_visits"),
+    "terminal": ("shell_commands",),
+    "irc": ("irc_conversations", "irc_lines"),
+    "spotify": ("spotify_hours",),
+    "keylog": (
+        "keylog_keypresses", "keylog_sessions", "keylog_keybind_uses", "keylog_unique_keybinds",
+        "keylog_keybind_families", "keylog_top_keybind_family", "keylog_top_keybind_family_uses",
+    ),
+    "machine": (
+        "machine_kill_events", "machine_peak_memory_psi_some_avg10", "machine_peak_io_psi_some_avg10",
+    ),
+    "clipboard": ("clipboard_entries",),
+    "raw_log": ("raw_log_entries",),
+    "samsung_binning": ("samsung_stress_bins", "samsung_hrv_bins"),
+    "weather": ("weather_temp_mean", "weather_precip_mm", "weather_sunshine_hours", "weather_cloud_pct"),
+    "mood": ("mood_sentiment", "mood_dominant_emotion", "mood_message_count"),
+    "web_category": ("web_nsfw_share", "web_distraction_ratio", "web_top_category"),
+}
+_OPERATOR_DAY_FIELD_SOURCE = {
+    name: source for source, names in OPERATOR_DAY_SOURCE_FIELDS.items() for name in names
+}
+
+
 def promote_operator_day_rows(
     conn: "duckdb.DuckDBPyConnection",
     *,
@@ -451,6 +496,11 @@ def load_spotify_daily_rows(
     return conn.execute(sql, params).fetchall()
 
 
+def _is_default_counter(value: Any) -> bool:
+    # Nullable measurements are floats and already store unknown as NULL.
+    return (type(value) is int and value == 0) or value == "{}"
+
+
 def load_operator_day_rows(
     conn: "duckdb.DuckDBPyConnection",
     *,
@@ -463,6 +513,10 @@ def load_operator_day_rows(
 
     ``columns`` narrows the SELECT to a subset; must be valid column names from
     _OPERATOR_DAY_COLUMNS. All columns are returned when ``columns`` is None.
+
+    A counter of zero whose source is absent from ``sources_present`` was never
+    observed and is returned as ``None``. This holds for every generation,
+    including those published before the distinction was made on read.
     """
     valid = set(_OPERATOR_DAY_COLUMNS)
     if columns:
@@ -470,7 +524,7 @@ def load_operator_day_rows(
         if bad:
             raise ValueError(f"unknown operator_day columns: {bad!r}")
     col_names = list(columns) if columns else list(_OPERATOR_DAY_COLUMNS)
-    selected = tuple(dict.fromkeys(("date", *col_names)))
+    selected = tuple(dict.fromkeys(("date", "sources_present", *col_names)))
     lineage = conn.execute(
         "SELECT 1 FROM substrate_product_lineage WHERE product = 'operator_day' AND refresh_id = ?",
         [refresh_id],
@@ -494,7 +548,12 @@ def load_operator_day_rows(
             continue
         if end is not None and values["date"] > end:
             continue
-        result.append({name: values[name] for name in col_names})
+        present = values["sources_present"] or ()
+        result.append({
+            name: None if _is_default_counter(values[name])
+            and _OPERATOR_DAY_FIELD_SOURCE.get(name, "") not in present else values[name]
+            for name in col_names
+        })
     return result
 
 
@@ -563,6 +622,10 @@ def read_personal_daily_signals(
         columns=("source", "date", "metric", "value", "dimensions", "dimension_key"),
         key=lambda row: (row[0], row[1], row[2], row[5]),
     )
+    from lynchpin.sources.keylog import drop_unrecorded_days
+
+    resolved.sort(key=lambda row: row[1])
+    resolved = list(drop_unrecorded_days(resolved, key=lambda row: (row[0], row[1], row[3])))
     product_sources = frozenset(str(row[0]) for row in resolved if metric is None or row[2] == metric)
     rows = [row for row in resolved if (start is None or row[1] >= start) and (end is None or row[1] <= end)
             and (source is None or row[0] == source) and (metric is None or row[2] == metric)]
@@ -584,6 +647,7 @@ def read_personal_daily_signals(
 
 
 __all__ = [
+    "OPERATOR_DAY_SOURCE_FIELDS",
     "load_operator_day_rows",
     "load_personal_daily_signals",
     "load_spotify_daily_rows",

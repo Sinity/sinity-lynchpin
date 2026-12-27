@@ -51,7 +51,8 @@ class ConvergencePlanner:
                 self._specs[name].dependencies,
                 key=lambda item: item.product,
             ):
-                include(dependency.product)
+                if dependency.required:
+                    include(dependency.product)
             ordered.append(name)
 
         for product in sorted(request.products):
@@ -60,7 +61,7 @@ class ConvergencePlanner:
         for product in ordered:
             spec = self._specs[product]
             generation = request.input_generations.get(product, spec.input_generation)
-            dependencies = tuple(sorted(d.product for d in spec.dependencies if d.product in closure))
+            dependencies = tuple(sorted(d.product for d in spec.dependencies if d.required and d.product in closure))
             steps.append(
                 PlanStep(
                     product=product,

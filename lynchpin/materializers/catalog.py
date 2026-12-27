@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from ..core.source_contracts import DAILY_SIGNAL_SOURCE_NAMES
+from ..ingest.temporal_signals_materialize import TEMPORAL_INPUT_PRODUCTS
 from .handlers import CANONICAL_ONLY_PRODUCTS, WINDOWLESS_PRODUCTS, source_handler_definitions
 from .specs import ArtifactRef, Dependency, ProductSpec, ResourceHints
 
 
+_HANDLERS = source_handler_definitions()
 _DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "communications": ("facebook_messenger",),
     "spotify_daily": ("spotify",),
@@ -21,10 +24,25 @@ _DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "sleep_productivity": ("activitywatch_derived",),
     "temporal_signals": ("activitywatch_derived",),
 }
+# Sources these products also read. Writing one after its consumer would leave
+# the consumer stale in the same pass, but its failure must not block the rest.
+_RETAINED_INPUTS: dict[str, tuple[str, ...]] = {
+    "personal_daily_signals": DAILY_SIGNAL_SOURCE_NAMES,
+    "temporal_signals": TEMPORAL_INPUT_PRODUCTS,
+}
 # These handlers promote the shared DuckDB substrate as part of their normal
 # materialization.  A promotion has one writer lock, so letting both enter the
 # same execution wave turns an ordinary plan into a deterministic lock race.
 _SUBSTRATE_PROMOTION_PRODUCTS = frozenset({"github_context"})
+
+
+def _dependencies(name: str) -> tuple[Dependency, ...]:
+    required = _DEPENDENCIES.get(name, ())
+    retained = tuple(
+        item for item in _RETAINED_INPUTS.get(name, ())
+        if f"source:{item}" in _HANDLERS and item not in required
+    )
+    return (*map(Dependency, required), *(Dependency(item, required=False) for item in retained))
 
 
 def _spec(name: str) -> ProductSpec:
@@ -42,7 +60,7 @@ def _spec(name: str) -> ProductSpec:
         handler=f"source:{name}",
         input_generation="source-contract-v1",
         output=ArtifactRef(name, "canonical-product", name, "typed-source-v1"),
-        dependencies=tuple(Dependency(item) for item in _DEPENDENCIES.get(name, ())),
+        dependencies=_dependencies(name),
         payload={"product": name},
         raw_read_permission=raw_permission,
         phase="source-materialize",
@@ -55,7 +73,6 @@ def _spec(name: str) -> ProductSpec:
     )
 
 
-_HANDLERS = source_handler_definitions()
 PRODUCT_SPECS: tuple[ProductSpec, ...] = tuple(_spec(name.removeprefix("source:")) for name in sorted(_HANDLERS))
 PRODUCT_CATALOG: dict[str, ProductSpec] = {spec.product: spec for spec in PRODUCT_SPECS}
 

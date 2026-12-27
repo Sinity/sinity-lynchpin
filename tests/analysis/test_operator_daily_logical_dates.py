@@ -552,7 +552,7 @@ def test_operator_daily_prepared_aw_clips_demand_to_computed_bounds(monkeypatch,
 
 
 @pytest.mark.parametrize("lane,product_name,source", [
-    ("web", "webhistory", "web"), ("terminal", "atuin", "terminal"),
+    ("web", "webhistory", "web"), ("terminal", "atuin", "terminal"), ("irc", "irc", "irc"),
     ("keylog", "personal_daily_signals", "keylog"), ("keybinds", "keylog_analysis", "keylog"),
 ])
 @pytest.mark.parametrize("case", ["covered", "gap", "unavailable"])
@@ -588,9 +588,12 @@ def test_prepared_matrix_product_consumers_keep_unknown_bounds(monkeypatch, lane
             return [SimpleNamespace(date=first, visit_count=4, unique_domains=2)]
         if lane == "terminal":
             return [SimpleNamespace(date=first, command_count=4)]
+        if lane == "irc":
+            return [SimpleNamespace(date=first, conversation_count=1, total_messages=4)]
         return [SimpleNamespace(source="keylog", date=first, metric="keypress_count", value=4)]
     monkeypatch.setattr("lynchpin.sources.web.daily_browsing", daily)
     monkeypatch.setattr("lynchpin.sources.terminal.daily_terminal_activity", daily)
+    monkeypatch.setattr("lynchpin.sources.irc_raw.daily_irc_activity", daily)
     monkeypatch.setattr("lynchpin.sources.personal_signals.iter_personal_daily_signals", daily)
     if lane == "keybinds":
         monkeypatch.setattr(od, "_fill_keylog_daily", lambda _ctx: None)
@@ -600,11 +603,16 @@ def test_prepared_matrix_product_consumers_keep_unknown_bounds(monkeypatch, lane
         monkeypatch.setattr(od, "_keylog_artifact_keybind_usage_rows", artifact)
     with materialization.prepared_product_reads():
         rows = od.operator_daily_matrix(date(2026, 6, 1), date(2026, 6, 6), skip_slow=lane != "keybinds")
-    if case != "covered":
+    observed_days = lane in {"web", "terminal", "irc"}
+    if case == "unavailable" or case == "gap" and not observed_days:
         assert calls == []
         assert not any(row.has_source(source) for row in rows)
         return
     by_date = {row.date: row for row in rows}
+    if case == "gap":
+        # The source was scanned over the gap: its capture is absent there,
+        # and that must not discard the days it does hold.
+        assert not by_date[date(2026, 6, 4)].has_source(source)
     assert by_date[first].has_source(source)
     assert not by_date[date(2026, 6, 1)].has_source(source)
     assert not by_date[date(2026, 6, 5)].has_source(source)
@@ -614,3 +622,17 @@ def test_prepared_matrix_product_consumers_keep_unknown_bounds(monkeypatch, lane
         assert calls == [{"start": first, "end": last}]
     else:
         assert calls == [{"start": first, "end": last, "ensure": False}]
+
+
+def test_quiet_days_are_zero_only_for_complete_logs(monkeypatch):
+    from lynchpin.core.coverage import CoverageBounds
+
+    first, last = date(2026, 6, 2), date(2026, 6, 4)
+    monkeypatch.setattr(od, "_load_coverage_bounds", lambda: {
+        key: CoverageBounds(source=key, first=first, last=last, kind="capture") for key in ("git_baseline", "clipboard")})
+    real_try_fill = od._try_fill
+    monkeypatch.setattr(od, "_try_fill", lambda ctx, source, _fn: (
+        real_try_fill(ctx, source, lambda: None) if source in {"git", "clipboard"} else None))
+    rows = od.operator_daily_matrix(date(2026, 6, 1), date(2026, 6, 5))
+    assert [row.date.day for row in rows if row.has_source("git")] == [2, 3, 4]
+    assert not any(row.has_source("clipboard") for row in rows)
