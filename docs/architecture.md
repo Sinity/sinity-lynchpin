@@ -226,7 +226,13 @@ and leaves the day absent. For every other product a missing day may mean it
 was never computed, and promotion refuses it. No product window extends past
 the current logical day. Operator-day counters are stored as `0` when their
 source was not observed; readers return null unless `sources_present` names it.
-Raw SQL must apply that test itself.
+Raw SQL must apply that test itself. Generations published before 2026-12-28
+did not record a quiet day of a complete log as observed, so there null can
+also stand for a real zero.
+Temporal signals keep a signal's earlier events in a replaced tail when its
+source cannot be read, and list it under `unavailable_signals` in the manifest.
+ActivityContent refuses to empty a retained day that no ActivityWatch index or
+database spans.
 Typed-table selection retains validated rows from degraded partitions while
 preserving their source caveats. The newest status for a partition controls
 eligibility: an error, unavailable, partial, or unknown status cannot reuse an

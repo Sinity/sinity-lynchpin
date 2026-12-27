@@ -532,7 +532,8 @@ def raw_table_grain(conn: Any, tables: set[str]) -> dict[str, dict[str, str]]:
             }
             if table == "operator_day":
                 grain[table]["zeros"] = (
-                    "a counter of 0 is unknown, not zero, when its source is absent from sources_present"
+                    "a counter of 0 is unknown, not zero, when its source is absent from sources_present; "
+                    "generations published before 2026-12-28 also omit sources that were quiet that day"
                 )
         else:
             grain[table] = {

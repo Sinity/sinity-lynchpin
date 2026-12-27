@@ -226,3 +226,31 @@ def test_hour_allocation_conserves_elapsed_time_across_transitions() -> None:
         assert sum(totals.values()) == duration_s((start, end))
         assert list(split_by_hour(end.astimezone(zone), start.astimezone(zone))) == []
         assert list(split_by_hour(start.astimezone(zone), start.astimezone(zone))) == []
+
+
+def test_sequential_intersection_visits_each_timeline_bound_a_fixed_number_of_times(monkeypatch):
+    """Renormalizing the whole timeline per span would make this quadratic."""
+    from datetime import datetime, timedelta, timezone
+    from lynchpin.core import primitives
+
+    calls = 0
+    original = primitives.as_local
+
+    def counted(value):
+        nonlocal calls
+        calls += 1
+        return original(value)
+
+    def cost(size):
+        nonlocal calls
+        origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        spans = [(origin + timedelta(minutes=2 * n), origin + timedelta(minutes=2 * n + 1)) for n in range(size)]
+        timeline, index, found, calls = merge_intervals(spans), 0, 0, 0
+        for start, end in spans:
+            overlaps, index = intersect_intervals(start, end, timeline, index)
+            found += len(overlaps)
+        assert found == size
+        return calls
+
+    monkeypatch.setattr(primitives, "as_local", counted)
+    assert cost(400) <= 4 * cost(100) * 1.1

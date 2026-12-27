@@ -9,6 +9,7 @@ callers that already depend on the graph-layer path.
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from ..core.analytics import (
 )
 from ..core.config import get_config
 
+log = logging.getLogger(__name__)
 
 _observation: ContextVar[dict[tuple[object, ...], tuple[Any, ...]] | None] = ContextVar(
     "temporal_signal_observation", default=None
@@ -163,6 +165,7 @@ def detect_temporal_signals(
     end: date,
     specs: Sequence[SignalSpec] | None = None,
     ensure_inputs: bool = True,
+    failed: dict[str, str] | None = None,
 ) -> tuple[TemporalEvent, ...]:
     """Run all detectors over each signal and return typed events.
 
@@ -170,6 +173,9 @@ def detect_temporal_signals(
     historical context (default 28 days) before ``start`` to compare against.
     Change-point and trend run within ``[start, end]`` only — they describe
     the analyzed window, not history.
+
+    A signal whose loader raises contributes no events. ``failed`` receives
+    its name and reason, so a caller can tell that from a quiet signal.
     """
     specs = tuple(specs) if specs else default_signal_specs(ensure_inputs=ensure_inputs)
     events: list[TemporalEvent] = []
@@ -180,7 +186,10 @@ def detect_temporal_signals(
         for spec in specs:
             try:
                 series_full = spec.loader(history_start, end)
-            except Exception:
+            except Exception as exc:
+                log.warning("temporal signal %s could not be read: %s", spec.name, exc)
+                if failed is not None:
+                    failed[spec.name] = f"{type(exc).__name__}: {exc}"
                 continue
             if not series_full:
                 continue

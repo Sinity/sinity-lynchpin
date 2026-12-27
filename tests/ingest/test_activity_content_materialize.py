@@ -117,6 +117,7 @@ def test_materialize_activity_content_bootstraps_persistent_store_once(monkeypat
 
     monkeypatch.setattr(activity_content_materialize, "activity_content_input_files", lambda: (aw, titles))
     monkeypatch.setattr(activity_content_materialize, "load_title_classification_map", lambda: {})
+    monkeypatch.setattr(activity_content_materialize, "window_events_observable", lambda _day: True)
     focus_calls = []
     monkeypatch.setattr(
         activity_content_materialize,
@@ -677,3 +678,62 @@ def test_generation_copy_clones_a_closed_accumulator_and_snapshots_a_live_one(tm
         writer.close()
     with closing(sqlite3.connect(snapshot / "title_usage.facts.sqlite3")) as connection:
         assert connection.execute("SELECT value FROM facts").fetchall() == [(7,)]
+
+
+def test_source_failure_midway_keeps_facts_and_the_retry_completes(content_refresh, monkeypatch):
+    from lynchpin.materializers import production, handlers, ConvergencePlanner, ConvergenceRequest
+    from lynchpin.materializers.catalog import PRODUCT_CATALOG
+    from dataclasses import replace
+
+    materializer, output, seconds, refresh, totals = content_refresh
+    refresh()
+    seconds[date(2026, 1, 1)] = seconds[date(2026, 1, 2)] = 120
+    monkeypatch.setattr(materializer, "DEFAULT_CHUNK_DAYS", 1)
+    monkeypatch.setattr(materializer, "RECENT_CHUNK_DAYS", 1)
+    original, chunks, advanced = materializer.focus_spans, [], []
+
+    def fail_second_chunk(**kwargs):
+        chunks.append(kwargs["start"])
+        if len(chunks) == 2:
+            raise RuntimeError("source offline")
+        yield from original(**kwargs)
+
+    monkeypatch.setattr(materializer, "focus_spans", fail_second_chunk)
+    monkeypatch.setitem(handlers._SOURCE_HANDLERS, "activity_content", lambda **kwargs: refresh(kwargs["start"], kwargs["end"]))
+    monkeypatch.setitem(handlers._SOURCE_HANDLERS, "atuin", lambda **_kwargs: advanced.append("atuin"))
+    window = date(2026, 1, 1), date(2026, 1, 3)
+    steps = [
+        replace(ConvergencePlanner((replace(PRODUCT_CATALOG[name], dependencies=()),)).plan(
+            ConvergenceRequest((name,), window)).steps[0], action="materialize")
+        for name in ("activity_content", "atuin")
+    ]
+    with pytest.raises(Exception, match="source offline"):
+        production.run_materialization_plan(steps, continue_on_error=True)
+    assert len(chunks) == 2
+    assert advanced == ["atuin"]
+    assert totals() == (120,) * 4
+    production.run_materialization_plan(steps[:1])
+    assert totals() == (240,) * 4
+
+
+@pytest.mark.parametrize("observable", [False, True])
+def test_retained_day_empties_only_when_a_source_spans_it(content_refresh, monkeypatch, observable):
+    from lynchpin.core.errors import MaterializationError
+
+    materializer, output, seconds, refresh, totals = content_refresh
+    refresh()
+    del seconds[date(2026, 1, 2)]
+    monkeypatch.setattr(materializer, "window_events_observable", lambda _day: observable)
+    if observable:
+        refresh(start=date(2026, 1, 2))
+        assert totals() == (60,) * 4
+    else:
+        with pytest.raises(MaterializationError, match="no ActivityWatch source spans 1 retained day"):
+            refresh(start=date(2026, 1, 2))
+        assert totals() == (120,) * 4
+
+
+def test_missing_index_and_databases_do_not_span_a_day():
+    from lynchpin.sources.activitywatch_raw import window_events_observable
+
+    assert window_events_observable(date(2026, 1, 2)) is False

@@ -519,7 +519,9 @@ def load_operator_day_rows(
 
     A counter of zero whose source is absent from ``sources_present`` was never
     observed and is returned as ``None``. This holds for every generation,
-    including those published before the distinction was made on read.
+    including those published before the distinction was made on read. Those
+    older generations did not record a quiet day of a complete log as
+    observed, so there ``None`` can also stand for a real zero.
     """
     valid = set(_OPERATOR_DAY_COLUMNS)
     if columns:

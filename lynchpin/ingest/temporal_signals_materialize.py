@@ -15,6 +15,7 @@ from ..core.io import latest_mtime_iso
 from ..sources.temporal_signals import (
     ANOMALY_BASELINE_DAYS,
     detect_temporal_signals,
+    iter_temporal_signals,
     temporal_signals_path,
 )
 from ._manifest import (
@@ -52,14 +53,24 @@ def materialize_temporal_signals(
     history_start = start - timedelta(days=ANOMALY_BASELINE_DAYS)
     if ensure_inputs:
         _ensure_temporal_inputs(history_start, inclusive_end)
+    failed: dict[str, str] = {}
     window_rows = [
         _event_row(event)
         for event in detect_temporal_signals(
             start=start,
             end=inclusive_end,
             ensure_inputs=False,
+            failed=failed,
         )
     ]
+    if failed and output.exists():
+        # The tail is replaced as a whole. An unreadable signal keeps the
+        # events it had there instead of appearing to have none.
+        window_rows.extend(
+            _event_row(event)
+            for event in iter_temporal_signals(output, start=start, ensure=False)
+            if event.signal in failed
+        )
     previous_manifest = _read_manifest(output.with_suffix(".manifest.json"))
     bounded_tail = _can_replace_tail(output, previous_manifest, start=start, end=end)
     if output.exists() and not bounded_tail:
@@ -153,6 +164,7 @@ def materialize_temporal_signals(
         "baseline_days": ANOMALY_BASELINE_DAYS,
         "row_count": total_row_count,
         "kind_counts": dict(sorted(counts.items())),
+        "unavailable_signals": dict(sorted(failed.items())),
         "covered_dates": [day.isoformat() for day in covered_dates],
         "covered_date_count": len(covered_dates),
         "first_date": covered_dates[0].isoformat() if covered_dates else None,

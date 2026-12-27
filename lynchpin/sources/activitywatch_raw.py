@@ -18,7 +18,7 @@ from ..core.config import get_config
 from ..core.errors import MaterializationError, SourceUnavailableError
 from ..core.io import latest_mtime_iso
 from ..core.parse import as_local
-from ..core.primitives import logical_date
+from ..core.primitives import date_to_dt_range, logical_date
 from .activitywatch_event_index import (
     ACTIVITYWATCH_EVENT_INDEX_SCHEMA_VERSION,
     activitywatch_event_index_manifest_path,
@@ -218,6 +218,19 @@ def events(
             yield from events_from_activitywatch_dbs(bucket_prefix, start=start, end=end)
         return
     yield from events_from_activitywatch_dbs(bucket_prefix, start=start, end=end, db_path=db_path)
+
+
+def window_events_observable(day: date) -> bool:
+    """Whether a retained index or owner database spans ``day``.
+
+    An ``ensure=False`` read of a day that nothing spans yields no events,
+    which looks the same as a day without activity.
+    """
+    start, end = map(as_local, date_to_dt_range(day, day))
+    return _indexed_window_available(start, end) or any(
+        _candidate_may_overlap(path, prefixes=("aw-watcher-window",), start=start, end=end)
+        for path in _candidate_dbs()
+    )
 
 
 def _indexed_window_available(start: datetime, end: datetime) -> bool:

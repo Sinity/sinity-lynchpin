@@ -23,7 +23,7 @@ from ..core.parse import as_local
 from ..core.primitives import date_to_dt_range, duration_s, split_by_day
 from ..sources.activity_content import activity_content_daily_path, activity_title_usage_path
 from ..sources.activitywatch import focus_spans
-from ..sources.activitywatch_raw import canonical_activitywatch_events_path
+from ..sources.activitywatch_raw import canonical_activitywatch_events_path, window_events_observable
 from ..sources.title_metadata import hash_title, load_title_classification_map, normalize_title, title_metadata_path
 from ..sources.title_metadata_rules import classify_title_via_rules
 from ._manifest import atomic_write_ndjson, product_lock, write_manifest
@@ -556,6 +556,7 @@ def _materialize_activity_content(
     # Drop every day this run is about to (re)compute — including ones that
     # turn out to have no qualifying activity below — so a day that legitimately
     # went from "had rows" to "empty" on reprocessing doesn't keep a stale row.
+    replaced_days = reprocessed_days & existing_by_day.keys()
     existing_by_day = {day: row for day, row in existing_by_day.items() if day not in reprocessed_days}
 
     by_day: dict[date, dict[str, Any]] = {}
@@ -612,6 +613,14 @@ def _materialize_activity_content(
             processed_days += (chunk_end - span_start.date()).days
             title_usage.commit()
             _progress(f"processed {processed_days} day(s) through {chunk_end.isoformat()}")
+
+        unobserved = [day for day in sorted(replaced_days - by_day.keys()) if not window_events_observable(day)]
+        if unobserved:
+            raise MaterializationError(
+                "activity_content",
+                reason=f"no ActivityWatch source spans {len(unobserved)} retained day(s) from "
+                f"{unobserved[0].isoformat()}; previous generation retained",
+            )
 
         for day_row in by_day.values():
             _finish_day(day_row)
@@ -698,7 +707,7 @@ def _materialize_activity_content(
             "window_end": end.isoformat(),
             "focused_seconds": round(focused_seconds_total, 3),
             "matched_seconds": round(matched_seconds_total, 3),
-            "matched_ratio": round(matched_seconds_total / focused_seconds_total, 6) if focused_seconds_total else 0.0,
+            "matched_ratio": round(matched_seconds_total / focused_seconds_total, 6) if focused_seconds_total else None,
             "source_counts": dict(sorted(source_counts.items())),
             "input_versions": acquired_versions,
             "input_files": [str(path) for path in input_files],

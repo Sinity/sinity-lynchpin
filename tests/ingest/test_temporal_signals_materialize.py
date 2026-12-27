@@ -77,7 +77,7 @@ def test_materialize_temporal_signals_merges_window_and_tracks_covered_dates(mon
     detector_calls = []
     ensure_calls = []
 
-    def fake_detect_temporal_signals(*, start, end, ensure_inputs=True):
+    def fake_detect_temporal_signals(*, start, end, ensure_inputs=True, failed=None):
         detector_calls.append((start, end, ensure_inputs))
         return (
             SimpleNamespace(
@@ -366,3 +366,41 @@ def test_temporal_activitywatch_inputs_track_selected_graph_not_live_database(mo
     recorded = {"input_versions": input_versions(paths)}
     manifest.write_text("new selected generation")
     assert not manifest_versions_current(recorded, paths)
+
+
+def test_unreadable_signal_keeps_its_events_in_a_replaced_tail(monkeypatch, tmp_path) -> None:
+    from lynchpin.ingest import temporal_signals_materialize as materializer
+    from lynchpin.sources import temporal_signals
+
+    offline = False
+
+    def broken(_start, _end):
+        if offline:
+            raise RuntimeError("source offline")
+        return {date(2026, 5, 2): 1.0}
+
+    specs = tuple(
+        temporal_signals.SignalSpec(name, name, loader)
+        for name, loader in (("broken", broken), ("working", lambda _start, _end: {date(2026, 5, 2): 1.0}))
+    )
+    monkeypatch.setattr(temporal_signals, "default_signal_specs", lambda **_kwargs: specs)
+    summary = "first"
+    monkeypatch.setattr(temporal_signals, "_detect_for_signal", lambda spec, *_args, **_kwargs: [
+        temporal_signals.TemporalEvent("temporal_anomaly", spec.name, date(2026, 5, 2), summary, {})])
+    monkeypatch.setattr(materializer, "_temporal_input_files", lambda *_args: ())
+    output = tmp_path / "signals.ndjson"
+
+    def refresh():
+        manifest = materialize_temporal_signals(
+            start=date(2026, 5, 1), end=date(2026, 5, 4), output=output, ensure_inputs=False)
+        return manifest, {row.signal: row.summary for row in iter_temporal_signals(output, ensure=False)}
+
+    manifest, rows = refresh()
+    assert manifest["unavailable_signals"] == {}
+    assert rows == {"broken": "first", "working": "first"}
+    offline, summary = True, "second"
+    for _repeat in range(2):
+        manifest, rows = refresh()
+        assert manifest["unavailable_signals"] == {"broken": "RuntimeError: source offline"}
+        assert manifest["row_count"] == 2
+        assert rows == {"broken": "first", "working": "second"}
