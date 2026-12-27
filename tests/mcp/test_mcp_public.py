@@ -907,7 +907,7 @@ def test_no_read_action_starts_a_refresh(tmp_path: Path, monkeypatch: pytest.Mon
                     getattr(public, tool.name)(**call, **({} if view == "trend" else arguments))
     assert checked > 20
     assert started == []
-    assert {"dsl", "sql", "media", "health"} <= modes.keys()
+    assert {"dsl", "sql", "health"} <= modes.keys()
     assert set(modes.values()) == {"observed"}
 
 
@@ -929,3 +929,27 @@ def test_stale_read_carries_the_time_its_data_was_published(tmp_path: Path, monk
     assert caveat["status"] == "coverage_bound"
     assert caveat["source_high_water"]["published_at"] == "2020-02-01T04:00:00"
     assert "agentctl job start" in caveat["reason"]
+
+
+@pytest.mark.parametrize(("tool", "action", "product"), [
+    ("lynchpin_personal", "media", "spotify_daily"),
+    ("lynchpin_evidence", "confidence", "evidence_graph_substrate"),
+])
+def test_data_queries_refresh_what_they_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, action: str, product: str
+) -> None:
+    setup_substrate(tmp_path, monkeypatch)
+    from lynchpin import materialization
+    from lynchpin.mcp.tools import public
+
+    requested: dict[str, str] = {}
+    ensure = materialization.ensure_materialized
+
+    def record(name, **kwargs):
+        requested[name] = materialization._PRODUCT_READ_MODE.get()
+        with materialization.observed_product_reads():
+            return ensure(name, **kwargs)
+
+    monkeypatch.setattr(materialization, "ensure_materialized", record)
+    getattr(public, tool)(action=action)
+    assert requested[product] == "converge"
