@@ -20,7 +20,7 @@ class MachineFeatureDatasetAudit:
     row_count: int
     observed_count: int
     censored_count: int
-    censoring_rate: float
+    censoring_rate: float | None
     invalid_leakage_count: int
     missing_value_count: int
     missingness_by_field: dict[str, int]
@@ -166,7 +166,7 @@ def _feature_audit(frame: dict[str, Any], rows: list[Any], *, min_fold_rows: int
         row_count=len(dict_rows),
         observed_count=len(observed),
         censored_count=censored,
-        censoring_rate=round(censored / len(dict_rows), 6) if dict_rows else 0.0,
+        censoring_rate=round(censored / len(dict_rows), 6) if dict_rows else None,
         invalid_leakage_count=leakage_invalid,
         missing_value_count=sum(missing_counter.values()),
         missingness_by_field=dict(sorted((field, int(count)) for field, count in missing_counter.items())),

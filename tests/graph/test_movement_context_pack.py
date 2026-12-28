@@ -62,6 +62,22 @@ def test_content_metadata_coverage_converges_activity_content(monkeypatch, tmp_p
     assert "Title metadata coverage: 75.0%" in rendered
 
 
+def test_content_metadata_coverage_without_focused_time_is_unknown(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("lynchpin.sources.activity_content.activity_content_bundle_paths", lambda: (tmp_path / "d", tmp_path / "u"))
+    monkeypatch.setattr("lynchpin.materialization.ensure_materialized", lambda name, *, window: None)
+    day = SimpleNamespace(
+        focused_seconds=0.0, matched_seconds=0.0, gpt_matched_seconds=0.0,
+        activity_seconds={}, topic_seconds={}, content_type_seconds={},
+    )
+    monkeypatch.setattr("lynchpin.sources.activity_content.iter_activity_content_days", lambda **kwargs: [day])
+    monkeypatch.setattr("lynchpin.sources.activity_content.iter_activity_title_usage", lambda **kwargs: ())
+
+    rendered = _render_content_metadata_coverage(start=date(2026, 5, 1), end=date(2026, 5, 2))
+
+    assert rendered.count("unknown (no focused time observed)") == 2
+    assert "0.0%" not in rendered
+
+
 def _row(project="sinity-lynchpin"):
     return CorrelatedWorkDay(
         date=datetime(2026, 5, 5, tzinfo=UTC).date(),

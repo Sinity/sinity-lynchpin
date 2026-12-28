@@ -13,6 +13,7 @@ from lynchpin.graph.readiness import (
     MIN_SAMPLE_N,
     ReadinessForecast,
     ReadinessUnavailable,
+    _ols,
     build_readiness_forecast,
     readiness_payload,
 )
@@ -125,21 +126,39 @@ def test_insufficient_history_returns_unavailable(monkeypatch: pytest.MonkeyPatc
     assert result.r_squared is None
 
 
+def test_outcome_that_never_varies_has_no_fit_quality(monkeypatch: pytest.MonkeyPatch) -> None:
+    features = [[float((i * k) % 7 + i % (k + 2)) for k in range(1, 7)] for i in range(40)]
+    _, _, varying, _ = _ols(features, [float(i % 5) for i in range(40)])
+    _, _, constant, _ = _ols(features, [120.0] * 40)
+    _, _, identical_inputs, _ = _ols([[1.0] * 6] * 40, [float(i % 5) for i in range(40)])
+    assert varying is not None
+    assert constant is None
+    assert identical_inputs is None
+
+    monkeypatch.setattr("lynchpin.graph.readiness._build_training_rows", lambda **kwargs: [object()] * 40)
+    monkeypatch.setattr("lynchpin.graph.readiness._stack_features", lambda rows: features)
+    monkeypatch.setattr("lynchpin.graph.readiness._stack_targets", lambda rows: [120.0] * 40)
+    result = build_readiness_forecast(target_date=date(2026, 5, 7), window_days=60)
+    assert isinstance(result, ReadinessUnavailable)
+    assert result.r_squared is None
+    assert "do not vary" in result.reason
+
+
 def test_weak_fit_returns_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     target = date(2026, 5, 7)
 
-    # Random-ish targets that don't depend on features → low r².
+    # Inputs that vary, and targets that don't depend on them → low r².
     sp_rows: list[SimpleNamespace] = []
     health_rows: list[SimpleNamespace] = []
     aw_rows: list[SimpleNamespace] = []
     for i in range(60):
         d = target - timedelta(days=60 - i)
         sp_rows.append(_make_sleep_productivity_row(
-            d, sleep_hours=7.0, sleep_score=80.0,
+            d, sleep_hours=6.0 + (i % 5) * 0.5, sleep_score=70.0 + (i % 7),
             target_deep_work=(i * 13 % 100) + 50,
         ))
-        health_rows.extend(_make_health_rows(d, hrv=42.0, resting_hr=60.0))
-        aw_rows.append(_make_aw_row(d, active_hours=5.0, deep_work_min=70.0))
+        health_rows.extend(_make_health_rows(d, hrv=40.0 + (i % 6), resting_hr=58.0 + (i % 4)))
+        aw_rows.append(_make_aw_row(d, active_hours=4.0 + (i % 3), deep_work_min=60.0 + (i % 11)))
 
     monkeypatch.setattr(
         "lynchpin.sources.sleep_productivity.iter_sleep_productivity",
@@ -151,6 +170,7 @@ def test_weak_fit_returns_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     result = build_readiness_forecast(target_date=target, window_days=60)
     assert isinstance(result, ReadinessUnavailable)
     assert "model fit too weak" in result.reason
+    assert result.r_squared is not None and result.r_squared < MIN_R_SQUARED
 
 
 def test_payload_renders_both_states() -> None:

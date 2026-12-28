@@ -916,8 +916,8 @@ def _render_content_metadata_coverage(*, start: date, end: date) -> str:
     lines = [
         f"- Days covered: {len(days)}",
         f"- Focused hours: {focused / 3600:.1f}",
-        f"- Title metadata coverage: {(matched / focused):.1%}" if focused else "- Title metadata coverage: 0.0%",
-        f"- GPT-classified coverage: {(gpt / focused):.1%}" if focused else "- GPT-classified coverage: 0.0%",
+        f"- Title metadata coverage: {(matched / focused):.1%}" if focused else "- Title metadata coverage: unknown (no focused time observed)",
+        f"- GPT-classified coverage: {(gpt / focused):.1%}" if focused else "- GPT-classified coverage: unknown (no focused time observed)",
         f"- Top activities: {_format_seconds_buckets(activity)}",
         f"- Top topics: {_format_seconds_buckets(topics)}",
         f"- Top content types: {_format_seconds_buckets(content)}",

@@ -293,7 +293,7 @@ def _project_row(
     rows: Sequence[CorrelatedWorkDay] = (),
 ) -> dict[str, Any]:
     project_rows = [r for r in rows if r.project == project]
-    cross_ratio = round(len(support.cross_source_days) / len(support.active_days), 3) if support.active_days else 0.0
+    cross_ratio = round(len(support.cross_source_days) / len(support.active_days), 3) if support.active_days else None
     support_level = _support_level(micro=micro, meso=meso, support=support)
     return {
         "project": project,

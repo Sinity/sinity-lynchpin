@@ -5,6 +5,19 @@ from datetime import datetime, timezone
 from lynchpin.core.io import save_json
 
 
+def test_censoring_rate_is_unknown_without_rows(tmp_path):
+    from lynchpin.analysis.machine.dataset_diagnostics import analyze_machine_dataset_diagnostics
+
+    frames, mining = tmp_path / "frames.json", tmp_path / "mining.json"
+    save_json(frames, {"frame": {"frame_id": "empty", "rows": []}}, sort_keys=True)
+    save_json(mining, {}, sort_keys=True)
+
+    audit = analyze_machine_dataset_diagnostics(feature_frames_path=frames, mining_path=mining).feature_audit
+
+    assert audit.status == "missing"
+    assert audit.censoring_rate is None
+
+
 def test_machine_dataset_diagnostics_audit_extant_mining_dataset(tmp_path):
     from lynchpin.analysis.machine.dataset_diagnostics import analyze_machine_dataset_diagnostics
 

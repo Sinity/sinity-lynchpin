@@ -75,6 +75,13 @@ def build_readiness_forecast(
     targets = _stack_targets(rows)
     coeffs, intercept, r_squared, residual_std = _ols(features, targets)
 
+    if r_squared is None:
+        return ReadinessUnavailable(
+            target_date=target_date,
+            reason="no model can be fitted: deep work or the inputs do not vary enough over the window",
+            sample_n=len(rows),
+            r_squared=None,
+        )
     if r_squared < MIN_R_SQUARED:
         return ReadinessUnavailable(
             target_date=target_date,
@@ -273,15 +280,17 @@ def _stack_targets(rows: Sequence[_TrainingRow]) -> list[float]:
     return [r.target_deep_work_min for r in rows]
 
 
-def _ols(features: list[list[float]], targets: list[float]) -> tuple[list[float], float, float, float]:
+def _ols(features: list[list[float]], targets: list[float]) -> tuple[list[float], float, float | None, float]:
     """Plain OLS with intercept. Returns (coeffs, intercept, r², residual_std).
+
+    r² is None when it is undefined: no solution, or an outcome that never varies.
 
     Pure-Python implementation of the normal-equations solve. Numpy is not
     a hard dependency in this environment, so we Gauss-Jordan a 7x7 system.
     """
     n = len(features)
     if not features or n == 0:
-        return [0.0] * len(FEATURE_NAMES), 0.0, 0.0, 0.0
+        return [0.0] * len(FEATURE_NAMES), 0.0, None, 0.0
     p = len(features[0])  # number of features
 
     # Augment with intercept column.
@@ -301,7 +310,7 @@ def _ols(features: list[list[float]], targets: list[float]) -> tuple[list[float]
 
     solution = _solve(xtx, xty)
     if solution is None:
-        return [0.0] * p, 0.0, 0.0, 0.0
+        return [0.0] * p, 0.0, None, 0.0
     intercept = solution[0]
     coeffs = solution[1:]
 
@@ -312,7 +321,7 @@ def _ols(features: list[list[float]], targets: list[float]) -> tuple[list[float]
     for i in range(n):
         pred = sum(aug[i][a] * solution[a] for a in range(cols))
         ss_res += (targets[i] - pred) ** 2
-    r_squared = 1 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    r_squared = 1 - ss_res / ss_tot if ss_tot > 0 else None
     df = max(1, n - cols)
     residual_std = (ss_res / df) ** 0.5
     return coeffs, intercept, r_squared, residual_std

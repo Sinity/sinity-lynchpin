@@ -39,6 +39,17 @@ def test_project_velocity_windows_require_work_packages(tmp_path: Path) -> None:
         )
 
 
+def test_cross_source_ratio_is_unknown_without_active_days() -> None:
+    payload = build_project_velocity_windows(
+        start=date(2026, 5, 1),
+        end=date(2026, 5, 2),
+        commit_payload={"projects": [{"project": "demo", "exists": True}], "commits": []},
+        work_payload={"projects": []},
+        correlation_rows=(),
+    )
+    assert payload["projects"][0]["cross_source_support"]["cross_source_ratio"] is None
+
+
 def test_project_velocity_windows_keep_dimensions_separate() -> None:
     commit_payload = {
         "projects": [{"project": "demo", "path": "/tmp/demo", "default_branch": "master", "exists": True}],
