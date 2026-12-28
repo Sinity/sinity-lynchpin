@@ -105,7 +105,7 @@ def test_spotify_daily_materializes_source_and_substrate_for_default_snapshot(
     monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: "fixture.duckdb")
     monkeypatch.setattr("lynchpin.substrate.connection.connect", lambda *_args, **_kwargs: _Conn())
     monkeypatch.setattr(
-        "lynchpin.mcp.tools.personal.require_best_materialized_refresh_id",
+        "lynchpin.mcp.tools.personal._spotify_refresh_for_window",
         lambda *_args, **_kwargs: "rid",
     )
     monkeypatch.setattr(
@@ -1578,3 +1578,66 @@ def test_spotify_bounded_default_matches_explicit_retained_generation(monkeypatc
     expected = personal.spotify_daily(start="2026-01-20", end="2026-01-20", refresh_id="new")
     assert len(expected) == 1
     assert personal.spotify_daily(start="2026-01-20", end="2026-01-20") == expected
+
+
+@pytest.fixture
+def spotify_export(monkeypatch, tmp_path):
+    """A published product whose export covers 1 to 3 January 2026."""
+    from types import SimpleNamespace
+    from lynchpin.mcp.tools import personal
+    from lynchpin.substrate.connection import apply_schema, connect
+    from lynchpin.substrate.personal import promote_spotify_daily_rows
+    from lynchpin.substrate.source_status import record_source_status
+
+    path = tmp_path / "substrate.duckdb"
+    with connect(path) as conn:
+        apply_schema(conn)
+        promote_spotify_daily_rows(conn, refresh_id="r", rows=[
+            SimpleNamespace(date=date(2026, 1, day), track_count=1, minutes_played=5.0, unique_artists=1,
+                            unique_tracks=1, top_artists=[], top_tracks=[]) for day in (1, 3)])
+        record_source_status(conn, refresh_id="r", source="spotify_daily", status="ok", reason=None, row_count=2,
+                             window_start=date(2026, 1, 1), window_end=date(2026, 1, 4))
+    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: path)
+    monkeypatch.setattr(personal, "_ensure_source_materialized_for_read", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(personal, "ensure_substrate_materialized_for_read", lambda **_kwargs: None)
+    return path
+
+
+@pytest.mark.parametrize("start, end, days", [
+    ("2026-01-02", "2026-01-10", ["2026-01-03"]),
+    ("2025-12-20", "2026-01-02", ["2026-01-01"]),
+    ("2026-01-02", None, ["2026-01-03"]),
+])
+def test_media_serves_covered_days_and_names_the_uncovered_ones(spotify_export, start, end, days) -> None:
+    from lynchpin.mcp.tools import public
+
+    result = public.lynchpin_personal(action="media", start=start, end=end)
+    assert [row["date"] for row in result["data"]] == days
+    [caveat] = result["meta"]["materialization_caveats"]
+    assert "covers 2026-01-01 to 2026-01-03" in caveat["reason"]
+
+
+def test_media_quiet_covered_day_is_an_unqualified_zero(spotify_export) -> None:
+    from lynchpin.mcp.tools import public
+
+    result = public.lynchpin_personal(action="media", start="2026-01-02", end="2026-01-02")
+    assert result["ok"] and result["data"] == []
+    assert "materialization_caveats" not in result["meta"]
+
+
+@pytest.mark.parametrize("start, end", [("2026-01-04", "2026-01-09"), ("2025-12-01", "2025-12-31"), ("2026-02-01", None)])
+def test_media_outside_the_export_is_unknown_not_empty(spotify_export, start, end) -> None:
+    from lynchpin.mcp.tools import public
+
+    result = public.lynchpin_personal(action="media", start=start, end=end)
+    assert result["ok"] is False and result["error_code"] == "source_unavailable"
+    assert "covers 2026-01-01 to 2026-01-03" in result["message"]
+
+
+def test_uncovered_window_is_not_reported_as_a_missing_product(spotify_export) -> None:
+    from lynchpin.substrate.connection import connect
+    from lynchpin.substrate.snapshots import require_best_materialized_refresh_id
+
+    with connect(spotify_export, read_only=True) as conn, pytest.raises(RuntimeError, match="has rows, but no promoted generation covers"):
+        require_best_materialized_refresh_id(
+            conn, "spotify_daily", caller="t", tool="t", start=date(2026, 1, 5), end=date(2026, 1, 6))

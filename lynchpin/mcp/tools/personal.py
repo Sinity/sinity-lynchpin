@@ -10,11 +10,13 @@ from datetime import timedelta as _timedelta
 from typing import Any
 
 from lynchpin.mcp.tools._utils import (
+    _record_materialization_caveat,
     best_materialized_refresh_id,
     ensure_substrate_materialized_for_read,
     json_safe as _json_safe,
     require_best_materialized_refresh_id,
 )
+from lynchpin.substrate.snapshots import recorded_coverage
 
 
 def _ensure_source_materialized_for_read(
@@ -37,6 +39,35 @@ def _ensure_source_materialized_for_read(
 
 def _exclusive_end(end: _date | None) -> _date | None:
     return end + _timedelta(days=1) if end is not None else None
+
+
+def _spotify_refresh_for_window(conn: Any, start: _date | None, end: _date | None) -> str:
+    """Select the generation to read, naming requested days the export does not cover."""
+    from lynchpin.core.errors import SourceUnavailableError
+
+    refresh_id = best_materialized_refresh_id(
+        conn, "spotify_daily", caller="spotify_daily", start=start, end=end,
+    )
+    covered = recorded_coverage(conn, "spotify_daily", refresh_id=refresh_id)
+    if covered is None or (start is None and end is None):
+        return refresh_id or require_best_materialized_refresh_id(
+            conn, "spotify_daily", caller="spotify_daily", tool="spotify_daily", start=start, end=end,
+        )
+    refresh_id, first, stop = covered
+    last = stop - _timedelta(days=1)
+    if (start is not None and start >= stop) or (end is not None and end <= first):
+        raise SourceUnavailableError(
+            "spotify",
+            reason=f"the export covers {first} to {last}; listening on the requested days is unknown",
+        )
+    if (start is not None and start < first) or end is None or end > stop:
+        _record_materialization_caveat({
+            "caller": "spotify_daily",
+            "window": [d.isoformat() if d else None for d in (start, end)],
+            "status": "coverage_bound",
+            "reason": f"the export covers {first} to {last}; listening on other requested days is unknown",
+        })
+    return refresh_id
 
 
 def spotify_daily(
@@ -66,14 +97,7 @@ def spotify_daily(
 
     with connect(substrate_path(), read_only=True) as conn:
         if refresh_id is None:
-            refresh_id = require_best_materialized_refresh_id(
-                conn,
-                "spotify_daily",
-                caller="spotify_daily",
-                tool="spotify_daily",
-                start=start_d,
-                end=materialization_end,
-            )
+            refresh_id = _spotify_refresh_for_window(conn, start_d, materialization_end)
 
         rows = load_spotify_daily_rows(
             conn,

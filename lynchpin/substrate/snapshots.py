@@ -437,6 +437,22 @@ def best_materialized_refresh_id(
     return str(row[0]) if row else None
 
 
+def recorded_coverage(
+    conn: Any, source: str, *, refresh_id: str | None = None,
+) -> tuple[str, date, date] | None:
+    """Return ``(refresh_id, start, end)`` as the newest usable status declares it."""
+    row = conn.execute(
+        "SELECT refresh_id, window_start, window_end FROM ("
+        "SELECT *, ROW_NUMBER() OVER (PARTITION BY refresh_id ORDER BY recorded_at DESC) AS age "
+        "FROM substrate_source_status WHERE source = ? AND (? IS NULL OR refresh_id = ?)"
+        ") WHERE age = 1 AND status IN ('ok', 'empty', 'degraded') "
+        "AND window_start IS NOT NULL AND window_end IS NOT NULL "
+        "ORDER BY recorded_at DESC LIMIT 1",
+        [source, refresh_id, refresh_id],
+    ).fetchone()
+    return (str(row[0]), row[1], row[2]) if row else None
+
+
 def require_best_materialized_refresh_id(
     conn: Any,
     table: str,
@@ -460,6 +476,14 @@ def require_best_materialized_refresh_id(
         projects=projects,
     )
     if refresh_id is None:
+        if (start is not None or end is not None) and conn.execute(
+            f"SELECT 1 FROM {table} LIMIT 1"
+        ).fetchone():
+            raise RuntimeError(
+                f"{tool}: substrate table {table!r} has rows, but no promoted generation covers "
+                f"the requested window [{start or 'open'}, {end or 'open'}). "
+                "Inspect `materialization_status` / `substrate_readiness_report` for its coverage."
+            )
         raise RuntimeError(
             f"{tool} requires substrate table {table!r}, but no promoted rows exist. "
             "Run `python -m lynchpin.cli.materialize --all --promote --start YYYY-MM-DD --end YYYY-MM-DD` "
