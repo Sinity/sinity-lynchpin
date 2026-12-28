@@ -616,18 +616,16 @@ def service_cgroup_io_samples(
     if not db.exists():
         return
     where, params = _observed_at_window(start, end)
-    sql = (
-        "SELECT "
-        + ", ".join(EXPECTED_SERVICE_CGROUP_IO_COLUMNS)
-        + " FROM service_cgroup_io_sample"
-    )
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY observed_at, scope, unit, major, minor"
     with closing(connect_readonly(db)) as conn:
         if not table_exists(conn, "service_cgroup_io_sample"):
             return
         validate_service_cgroup_io_schema(conn)
+        sql = window_select(
+            conn, table="service_cgroup_io_sample",
+            columns=EXPECTED_SERVICE_CGROUP_IO_COLUMNS, where=where,
+            order="observed_at, scope, unit, major, minor", prefix="unit",
+            index="service_cgroup_io_sample_unit_time",
+        )
         conn.row_factory = sqlite3.Row
         with closing(conn.execute(sql, params)) as cursor:
             for row in cursor:
@@ -673,18 +671,16 @@ def service_cgroup_pressure_samples(
     if not db.exists():
         return
     where, params = _observed_at_window(start, end)
-    sql = (
-        "SELECT "
-        + ", ".join(EXPECTED_SERVICE_CGROUP_PRESSURE_COLUMNS)
-        + " FROM service_cgroup_pressure_sample"
-    )
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY observed_at, scope, unit"
     with closing(connect_readonly(db)) as conn:
         if not table_exists(conn, "service_cgroup_pressure_sample"):
             return
         validate_service_cgroup_pressure_schema(conn)
+        sql = window_select(
+            conn, table="service_cgroup_pressure_sample",
+            columns=EXPECTED_SERVICE_CGROUP_PRESSURE_COLUMNS, where=where,
+            order="observed_at, scope, unit", prefix="unit",
+            index="service_cgroup_pressure_sample_unit_time",
+        )
         conn.row_factory = sqlite3.Row
         with closing(conn.execute(sql, params)) as cursor:
             for row in cursor:

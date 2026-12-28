@@ -1,8 +1,10 @@
 import sqlite3
+from datetime import date
 
 import pytest
 
-from lynchpin.sources.machine_sqlite import window_select
+from lynchpin.sources import machine, machine_schema as schema
+from lynchpin.sources.machine_sqlite import connect_readonly, window_select
 
 
 @pytest.mark.parametrize('index_kind', ['normal', 'missing', 'partial', 'wrong'])
@@ -96,3 +98,50 @@ def test_latest_timestamp_keeps_nullable_prefix_records(tmp_path):
         conn.execute("CREATE INDEX host_time ON sample(host, observed_at)")
         conn.executemany("INSERT INTO sample VALUES (?,?)", [("a","2026-01-01T00:00:00Z"),(None,"2026-01-03T00:00:00Z")])
         assert latest_observed_at(conn,"sample") == "2026-01-03T00:00:00Z"
+
+
+@pytest.mark.parametrize('reader, table, columns, defaults', [
+    (machine.service_cgroup_io_samples, 'service_cgroup_io_sample',
+     schema.EXPECTED_SERVICE_CGROUP_IO_COLUMNS, 1),
+    (machine.service_cgroup_pressure_samples, 'service_cgroup_pressure_sample',
+     schema.EXPECTED_SERVICE_CGROUP_PRESSURE_COLUMNS, 1.0),
+])
+def test_cgroup_windows_seek_units_instead_of_scanning_history(
+    monkeypatch, tmp_path, reader, table, columns, defaults
+):
+    def build(path, *, indexed):
+        with sqlite3.connect(path) as conn:
+            conn.execute(f"CREATE TABLE {table} ({', '.join(c + (' TEXT NOT NULL' if c == 'unit' else '') for c in columns)})")
+            if indexed:
+                conn.execute(f'CREATE INDEX {table}_unit_time ON {table}(unit, observed_at)')
+            for day in range(1, 29):
+                for unit in ('b.service', 'a.service'):
+                    named = {'observed_at': f'2026-02-{day:02d}T12:00:00+00:00', 'host': 'host',
+                             'boot_id': 'boot', 'unit': unit, 'scope': 'user', 'control_group': f'/{unit}'}
+                    conn.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(columns))})",
+                                 [named.get(c, defaults) for c in columns])
+        return path
+
+    plans = []
+
+    def traced(path):
+        conn = connect_readonly(path)
+
+        def record(statement):
+            if statement.startswith('WITH RECURSIVE') or f'FROM {table}' in statement and 'SELECT' == statement[:6]:
+                plans.append(statement)
+
+        conn.set_trace_callback(record)
+        return conn
+
+    monkeypatch.setattr(machine, 'connect_readonly', traced)
+    window = {'start': date(2026, 2, 10), 'end': date(2026, 2, 11)}
+    indexed = build(tmp_path / 'indexed.sqlite', indexed=True)
+    rows = list(reader(path=indexed, **window))
+    with sqlite3.connect(indexed) as conn:
+        plan = [row[3] for row in conn.execute('EXPLAIN QUERY PLAN ' + plans[-1])]
+    assert any('unit=? AND observed_at>? AND observed_at<?' in line for line in plan)
+    assert not any(line.startswith(f'SCAN {table}') for line in plan)
+    assert [(r.observed_at.day, r.unit) for r in rows] == [
+        (10, 'a.service'), (10, 'b.service'), (11, 'a.service'), (11, 'b.service')]
+    assert rows == list(reader(path=build(tmp_path / 'plain.sqlite', indexed=False), **window))
