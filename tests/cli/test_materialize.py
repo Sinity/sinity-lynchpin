@@ -110,6 +110,25 @@ def test_full_event_index_option_requires_all_history() -> None:
     assert exc.value.code == 2
 
 
+def test_full_history_starts_at_the_first_day_of_an_outdated_product(monkeypatch) -> None:
+    from lynchpin.cli import materialize
+    from lynchpin.materialization import MaterializedDataset
+
+    def product(name: str, status: str, first: date, last: date) -> MaterializedDataset:
+        return MaterializedDataset(
+            name=name, status=status, authority="fixture", query_surface="fixture",
+            materialized_paths=(), raw_roots=(), row_count=1, first_date=first, last_date=last,
+            materialization_hint="refresh", reason=status,
+        )
+
+    current = product("webhistory", "ready", date(2013, 3, 27), date(2026, 5, 23))
+    outdated = product("google_takeout", "partial", date(2011, 1, 8), date(2026, 5, 30))
+    monkeypatch.setattr(materialize, "audit_materialization", lambda: [current, outdated])
+
+    # What an outdated product holds at its end says nothing about coverage yet.
+    assert materialize._all_history_window() == (date(2011, 1, 8), date(2026, 5, 24))
+
+
 def test_materialize_history_all_derives_window(monkeypatch, tmp_path: Path) -> None:
     from lynchpin.cli import materialize
     from lynchpin.materialization import MaterializedDataset

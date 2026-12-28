@@ -370,7 +370,7 @@ def promote_personal_sources(
 
     if selection.includes(SOURCE_ACTIVITY_CONTENT):
         try:
-            ensure_input_product("activity_content")
+            coverage_note = ensure_input_product("activity_content")
             from lynchpin.sources.activity_content import activity_content_bundle_paths, iter_activity_content_days, iter_activity_title_usage
 
             content_daily, content_usage = activity_content_bundle_paths()
@@ -418,7 +418,7 @@ def promote_personal_sources(
                 refresh_id=refresh_id,
                 source=SOURCE_ACTIVITY_CONTENT,
                 status="ok" if row_count else "empty",
-                reason=None if row_count else "no activity-content rows in window",
+                reason=coverage_note if row_count else "no activity-content rows in window",
                 row_count=row_count,
                 window_start=partition_start,
                 window_end=window_end,

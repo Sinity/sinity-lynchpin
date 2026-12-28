@@ -1216,6 +1216,20 @@ def _materialized_enough_for_window(
     return True
 
 
+def _starts_before_first_activitywatch_day(row: MaterializedDataset, window: tuple[date, date]) -> bool:
+    """Whether the only days not computed precede the first ActivityWatch event.
+
+    A full rebuild starts at that event, so a longer history can never be
+    computed. Every day from there to the end of the window must have been.
+    """
+    from .sources.activitywatch_raw import canonical_activitywatch_events_path
+
+    first = _date_from_iso(_load_json(canonical_activitywatch_events_path().with_suffix(".manifest.json")).get("first_date"))
+    return first is not None and first < window[1] and any(
+        start <= first and window[1] <= end for start, end in row.computed_windows
+    )
+
+
 def _gaps_are_known(row: MaterializedDataset, window: tuple[date, date] | None) -> bool:
     """Whether every requested day was scanned, so absent days are capture gaps.
 
@@ -1223,6 +1237,8 @@ def _gaps_are_known(row: MaterializedDataset, window: tuple[date, date] | None) 
     came from a bounded scan and says nothing about later days; without one
     the whole input was read.
     """
+    if window is not None and row.name == "activity_content":
+        return _starts_before_first_activitywatch_day(row, window)
     if window is None or row.name not in OBSERVED_DAY_PRODUCTS or row.last_date is None or row.computed_windows:
         return False
     scanned_end = _date_from_iso(_first_manifest(row.materialized_paths).get("window_end"))

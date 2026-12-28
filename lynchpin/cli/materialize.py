@@ -744,17 +744,19 @@ def _incremental_graph_tail_start(
 def _all_history_window() -> tuple[date, date]:
     from datetime import timedelta
 
-    rows = [
-        row
-        for row in audit_materialization()
-        if row.status == "ready" and row.first_date is not None and row.last_date is not None
+    audited = [
+        row for row in audit_materialization()
+        if row.first_date is not None and row.last_date is not None
     ]
+    rows = [row for row in audited if row.status == "ready"]
     if not rows:
         raise MaterializationError(
             "materialized-datasets",
             reason="no ready materialized dataset has date bounds",
         )
-    start = min(row.first_date for row in rows if row.first_date is not None)
+    # A product that is out of date still holds its first day, and a full run
+    # rebuilds it: leaving it out would publish a history without that day.
+    start = min(row.first_date for row in audited if row.first_date is not None)
     last = max(row.last_date for row in rows if row.last_date is not None)
     # A source may carry a future-dated record; no run can cover that day yet.
     return start, min(last + timedelta(days=1), logical_date(datetime.now().astimezone()) + timedelta(days=1))

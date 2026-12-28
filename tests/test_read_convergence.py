@@ -4,6 +4,7 @@ import threading
 import time
 import pytest
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -780,4 +781,24 @@ def test_prepared_read_separates_capture_gaps_from_unprepared_days(monkeypatch, 
     with materialization.prepared_product_reads():
         # The request also starts before the first capture.
         result = materialization.ensure_materialized(name, window=(date(2026, 7, 1), end))
+    assert result.status == expected
+
+
+@pytest.mark.parametrize("computed, expected", [
+    # A full rebuild starts at the first ActivityWatch event.
+    (((date(2026, 7, 20), date(2026, 8, 6)),), "coverage_bound"),
+    # Days after that event were not computed.
+    (((date(2026, 7, 24), date(2026, 8, 6)),), "failed"),
+    (((date(2026, 7, 20), date(2026, 7, 25)), (date(2026, 7, 27), date(2026, 8, 6))), "failed"),
+    # The end of the window was not computed.
+    (((date(2026, 7, 20), date(2026, 8, 5)),), "failed"),
+])
+def test_content_days_before_the_first_activitywatch_event_are_a_known_bound(monkeypatch, tmp_path, computed, expected):
+    events = tmp_path / "events.ndjson"
+    events.with_suffix(".manifest.json").write_text('{"first_date": "2026-07-20", "last_date": "2026-08-05"}')
+    monkeypatch.setattr("lynchpin.sources.activitywatch_raw.canonical_activitywatch_events_path", lambda: events)
+    row = replace(_retained_product(tmp_path, "activity_content"), computed_windows=computed)
+    monkeypatch.setattr(materialization, "_audit_one", lambda *_args, **_kwargs: row)
+    with materialization.prepared_product_reads():
+        result = materialization.ensure_materialized("activity_content", window=(date(2026, 7, 1), date(2026, 8, 6)))
     assert result.status == expected
