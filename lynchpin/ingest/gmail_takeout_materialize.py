@@ -1,7 +1,8 @@
 """Materialize Gmail .mbox archives into canonical NDJSON product.
 
 Walks every ``Mail`` member across the Google Takeout archive set
-(``exports/google/raw/takeout``), parses messages with ``mailbox.mbox``,
+(``exports/google/raw/takeout``) and every plain mailbox beside it
+(``exports/google/raw/mail``), parses messages with ``mailbox.mbox``,
 dedupes by ``Message-ID``, and writes one JSON row per message to
 ``exports/google/processed/gmail/events.ndjson`` with a sibling manifest.
 
@@ -29,12 +30,17 @@ from .google_takeout_materialize import google_takeout_input_files
 from ..sources.gmail_takeout import (
     GmailMessage,
     gmail_events_path,
+    gmail_mailbox_files,
     gmail_manifest_path,
     iter_gmail_messages_deduped,
 )
 from ._manifest import atomic_write_ndjson, write_manifest
 
 GMAIL_EVENTS_SCHEMA_VERSION = 2
+
+
+def _input_files(archive_root: Path) -> tuple[Path, ...]:
+    return (*google_takeout_input_files(archive_root), *gmail_mailbox_files(archive_root))
 
 
 def materialize_gmail_events(
@@ -47,7 +53,7 @@ def materialize_gmail_events(
     output.parent.mkdir(parents=True, exist_ok=True)
     if not archive_root.is_dir():
         raise SourceUnavailableError("gmail_takeout", path=str(archive_root), reason="archive root is unavailable")
-    input_files = google_takeout_input_files(archive_root)
+    input_files = _input_files(archive_root)
     observed_versions = input_versions(input_files)
     if any(item["stat"] is None for item in observed_versions):
         raise SourceUnavailableError("gmail_takeout", path=str(archive_root), reason="selected archive is unavailable")
@@ -77,7 +83,7 @@ def materialize_gmail_events(
     with tempfile.TemporaryDirectory(prefix=".gmail-events-", dir=output.parent) as staging:
         staged_output = Path(staging) / output.name
         atomic_write_ndjson(staged_output, message_rows())
-        if input_versions(input_files) != observed_versions or google_takeout_input_files(archive_root) != input_files:
+        if input_versions(input_files) != observed_versions or _input_files(archive_root) != input_files:
             raise MaterializationError("comms.gmail.events", reason="Takeout inputs changed while reading")
         manifest = {
             "dataset": "comms.gmail.events",

@@ -37,6 +37,7 @@ __all__ = [
     "GmailMessage",
     "GmailDayActivity",
     "gmail_events_path",
+    "gmail_mailbox_files",
     "gmail_manifest_path",
     "iter_gmail_messages",
     "iter_gmail_messages_deduped",
@@ -229,6 +230,11 @@ def gmail_manifest_path() -> Path:
     return gmail_events_path().with_suffix(".manifest.json")
 
 
+def gmail_mailbox_files(archive_root: Path) -> tuple[Path, ...]:
+    """Mailboxes downloaded without an archive: the .mbox files below ``mail``, beside the archives."""
+    return tuple(sorted(path for path in (archive_root.parent / "mail").rglob("*.mbox") if path.is_file()))
+
+
 def iter_materialized_gmail_messages(
     *,
     path: Optional[Path] = None,
@@ -307,7 +313,7 @@ def iter_gmail_messages(
     start: Optional[date] = None,
     end: Optional[date] = None,
 ) -> Iterator[GmailMessage]:
-    """Yield Gmail messages from all discovered Takeout archives.
+    """Yield Gmail messages from all Takeout archives, then from plain mailboxes.
 
     Uses ``iter_member_streams`` to stream .mbox payloads from raw archives,
     then parses each with ``mailbox.mbox``.
@@ -336,6 +342,13 @@ def iter_gmail_messages(
                 if end is not None and d >= end:
                     continue
             yield msg
+    for path in gmail_mailbox_files(archive_root):
+        with path.open("rb") as handle:
+            for msg in _parse_mbox_stream(handle, label="Mail", archive_source=str(path)):
+                day = msg.date
+                if day is not None and ((start and day < start) or (end and day >= end)):
+                    continue
+                yield msg
 
 
 def iter_gmail_messages_deduped(

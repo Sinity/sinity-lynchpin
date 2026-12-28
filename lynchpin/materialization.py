@@ -124,7 +124,7 @@ from .sources.machine_package import machine_table_available, machine_table_file
 from .sources.terminal import canonical_atuin_history_path
 from .sources.title_metadata import title_metadata_manifest_path, title_metadata_path
 from .sources.google_takeout import discover_takeout_archives
-from .sources.gmail_takeout import gmail_events_path, gmail_manifest_path
+from .sources.gmail_takeout import gmail_events_path, gmail_mailbox_files, gmail_manifest_path
 from .sources.exports_raindrop import raindrop_input_files
 from .sources.bookmarks import bookmarks_manifest_path, bookmarks_path
 from .sources.communications import communication_events_path, communication_manifest_path
@@ -1769,7 +1769,7 @@ def _google_takeout_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
     inventory_outputs_current = meta.get("output_versions") == input_versions((archive_rows, members))
     unreadable_archives = meta.get("unreadable_archives")
     products_inputs_current = _manifest_inputs_current(product_meta, archives)
-    gmail_inputs_current = _manifest_inputs_current(gmail_meta, archives)
+    gmail_inputs_current = _manifest_inputs_current(gmail_meta, (*archives, *gmail_mailbox_files(raw_root)))
     raw_product_counts = product_meta.get("products")
     product_counts = raw_product_counts if isinstance(raw_product_counts, dict) else {}
     typed_rows = sum(
@@ -1813,7 +1813,7 @@ def _google_takeout_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
         reason = "Google Takeout Gmail event manifest schema is older than the current reader contract"
     elif products_manifest_valid and not (inventory_inputs_current and products_inputs_current and gmail_inputs_current):
         status = "partial"
-        reason = f"{len(archives)} raw Takeout archives changed since typed product materialization"
+        reason = f"{len(archives)} raw Takeout archives changed since typed product materialization, or a mailbox beside them did"
     elif products_manifest_valid and not inventory_outputs_current:
         status = "partial"
         reason = "Google Takeout inventory files differ from their published manifest"

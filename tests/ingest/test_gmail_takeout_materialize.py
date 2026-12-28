@@ -119,6 +119,31 @@ def test_override_and_mutation_bind_manifest_to_consumed_input(monkeypatch, tmp_
     assert json.loads(old[1])["input_versions"] == first["input_versions"]
 
 
+def test_plain_mailbox_beside_the_archives_adds_only_new_messages(monkeypatch, tmp_path):
+    raw = tmp_path / "raw" / "takeout"
+    raw.mkdir(parents=True)
+    archive = raw / "takeout.zip"
+    _archive(archive, body="archived")
+    mailbox_file = tmp_path / "raw" / "mail" / "2026-01-02" / "All mail.mbox"
+    mailbox_file.parent.mkdir(parents=True)
+    envelope = b"From fixture Fri Jan 2 10:00:00 2026\n"
+    mailbox_file.write_bytes(
+        envelope + b"Message-ID: <native@example.com>\nDate: Mon, 21 Apr 2025 10:00:00 +0000\n\nagain\n\n"
+        + envelope + b"Message-ID: <later@example.com>\nDate: Fri, 02 Jan 2026 10:00:00 +0000\n\nlater\n"
+    )
+    output = tmp_path / "events.ndjson"
+    monkeypatch.setattr(gmail_takeout_materialize, "gmail_events_path", lambda: output)
+    monkeypatch.setattr(gmail_takeout_materialize, "gmail_manifest_path", lambda: output.with_suffix(".manifest.json"))
+
+    manifest = gmail_takeout_materialize.materialize_gmail_events(root=raw)
+
+    messages = list(iter_materialized_gmail_messages(path=output, ensure=False))
+    assert [(m.message_id, m.archive_source) for m in messages] == [
+        ("<native@example.com>", str(archive)), ("<later@example.com>", str(mailbox_file))]
+    assert manifest["last_date"] == "2026-01-02"
+    assert manifest["input_files"] == [str(archive), str(mailbox_file)]
+
+
 def test_exact_retained_search_finds_beyond_preview_and_unknown_identity(monkeypatch, tmp_path):
     raw = tmp_path / "raw"
     raw.mkdir()
