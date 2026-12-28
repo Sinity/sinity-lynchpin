@@ -52,6 +52,13 @@ result = "exit"
 cache = "none"
 scratch = "nvme"
 
+[operations.backfill]
+description = "Rebuild every product and publish the substrate from the earliest evidence; takes hours, for evidence older than the published graph"
+exec = ["python", "-m", "lynchpin.cli.materialize", "--all", "--promote", "--history", "all", "--full", "--progress", "plain"]
+result = "exit"
+cache = "none"
+scratch = "nvme"
+
 [operations.refresh_keylog]
 description = "Refresh and verify the low-latency keylog analysis product"
 exec = ["python", "-m", "lynchpin.cli.product_refresh", "--product", "keylog_analysis"]

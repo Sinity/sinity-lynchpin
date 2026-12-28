@@ -155,7 +155,9 @@ agentctl job start lynchpin converge
 The `check` operation runs lint, maintained type checks, and the default tests. `materialize_plan`
 previews the typed catalog; `promote_incremental` refreshes stale source tails
 and promotes the affected window; and `converge` runs the complete maintenance
-sequence and is the only route that advances the published substrate.
+sequence and is the routine way to advance the published substrate. `backfill`
+rebuilds and publishes the whole history; it takes hours and is needed only for
+evidence older than the published graph.
 Read the descriptor for required operation arguments and current mappings.
 
 When changing a contract:
