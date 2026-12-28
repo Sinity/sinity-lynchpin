@@ -190,22 +190,6 @@ def window_select(
     return sql + f" ORDER BY {order}"
 
 
-def default_route_interface() -> str | None:
-    route = Path("/proc/net/route")
-    try:
-        for line in route.read_text().splitlines()[1:]:
-            fields = line.split()
-            if (
-                len(fields) >= 4
-                and fields[1] == "00000000"
-                and int(fields[3], 16) & 0x2
-            ):
-                return fields[0]
-    except (OSError, ValueError):
-        return None
-    return None
-
-
 def json_obj(value: str | None) -> dict[str, object]:
     if not value:
         return {}

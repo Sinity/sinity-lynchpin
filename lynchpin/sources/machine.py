@@ -69,7 +69,6 @@ from .machine_sqlite import (
     latest_observed_at,
     has_leading_index,
     time_prefix_index,
-    default_route_interface,
     json_obj,
     window_select,
 )
@@ -221,14 +220,7 @@ def _readiness_file(*, path: Path, now: datetime | None = None) -> MachineSource
                     continue
                 try:
                     validate(conn)
-                    where = ""
-                    params: list[object] = []
-                    if table == "network_sample" and (interface := default_route_interface()):
-                        if not has_leading_index(conn, table, "interface"):
-                            states[table] = "unavailable: default-interface presence has no index"
-                            continue
-                        where, params = " WHERE interface = ?", [interface]
-                    present = conn.execute(f"SELECT 1 FROM {table}{where} LIMIT 1", params).fetchone()
+                    present = conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
                     states[table] = "present" if present else "empty"
                 except MachineTelemetrySchemaError as error:
                     states[table] = f"malformed: {error}"
@@ -1310,10 +1302,6 @@ def network_samples(
     if not db.exists():
         return
     where, params = _observed_at_window(start, end)
-    default_interface = default_route_interface()
-    if default_interface is not None:
-        where.append("interface = ?")
-        params.append(default_interface)
     sql = "SELECT " + ", ".join(EXPECTED_NETWORK_COLUMNS) + " FROM network_sample"
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -1461,8 +1449,5 @@ def _gpu_samples_from_ndjson(
 def _network_samples_from_ndjson(
     path: Path, *, start: date | None, end: date | None
 ) -> Iterator[MachineNetworkSample]:
-    default_interface = default_route_interface()
     for row in _load_machine_rows(path, start=start, end=end):
-        if default_interface is not None and row.get("interface") != default_interface:
-            continue
         yield MachineNetworkSample(**row)

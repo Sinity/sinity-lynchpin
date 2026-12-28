@@ -231,7 +231,6 @@ def test_machine_source_reads_live_sqlite(monkeypatch, tmp_path):
         "get_config",
         lambda: SimpleNamespace(machine_telemetry_db=db),
     )
-    monkeypatch.setattr(machine, "default_route_interface", lambda: "enp6s0")
 
     ready = machine.readiness()
     assert ready.status == "ready"
@@ -382,7 +381,7 @@ def test_block_device_samples_tolerate_old_live_sqlite(tmp_path):
     assert list(machine.process_io_delta_samples(path=db)) == []
 
 
-def test_network_samples_filter_stale_interfaces(monkeypatch, tmp_path):
+def test_network_samples_keep_history_from_before_an_interface_rename(monkeypatch, tmp_path):
     db = tmp_path / "telemetry.sqlite"
     with sqlite3.connect(db) as conn:
         conn.executescript(
@@ -412,12 +411,16 @@ def test_network_samples_filter_stale_interfaces(monkeypatch, tmp_path):
         "get_config",
         lambda: SimpleNamespace(machine_telemetry_db=db),
     )
-    monkeypatch.setattr(machine, "default_route_interface", lambda: "enp4s0")
 
     network = list(
         machine.network_samples(start=date(2026, 5, 15), end=date(2026, 5, 15), path=db)
     )
-    assert [sample.interface for sample in network] == ["enp4s0"]
+    assert [sample.interface for sample in network] == ["enp6s0", "enp4s0"]
+
+    stored = [machine.sample_to_json(sample) for sample in network]
+    monkeypatch.setattr(machine, "_load_machine_rows", lambda path, *, start, end: iter(stored))
+    fallback = machine._network_samples_from_ndjson(tmp_path / "unused.ndjson", start=None, end=None)
+    assert [sample.interface for sample in fallback] == ["enp6s0", "enp4s0"]
 
 
 def test_service_ndjson_datetime_bounds_preserve_exact_window(monkeypatch,tmp_path):

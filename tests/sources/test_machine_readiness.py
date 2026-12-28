@@ -118,21 +118,6 @@ def test_graph_preserves_empty_missing_and_errors(configured, monkeypatch, sourc
     assert ready.status == graph_status and ready.count == count
 
 
-def test_default_interface_presence_never_scans_an_unindexed_network_table(configured, monkeypatch):
-    from lynchpin.sources.machine_schema import EXPECTED_NETWORK_COLUMNS
-    seed(configured)
-    with sqlite3.connect(configured) as conn:
-        conn.execute("CREATE TABLE network_sample (" + ",".join(f"{name} TEXT" for name in EXPECTED_NETWORK_COLUMNS) + ")")
-        conn.execute("INSERT INTO network_sample (interface) VALUES ('other')")
-    monkeypatch.setattr(machine, "default_route_interface", lambda: "neutral0")
-    ready = machine.readiness(now=NOW)
-    assert ready.table_status["network_sample"] == "unavailable: default-interface presence has no index"
-    with sqlite3.connect(configured) as conn:
-        conn.execute("CREATE INDEX network_interface_time ON network_sample(interface, observed_at)")
-    ready = machine.readiness(now=NOW)
-    assert ready.table_status["network_sample"] == "empty"
-
-
 @pytest.mark.parametrize("mode", ["latest", "exhausted", "early-close", "nested-close", "conversion-error"])
 def test_readers_release_connections_and_cursors_without_gc(configured, monkeypatch, mode):
     import gc

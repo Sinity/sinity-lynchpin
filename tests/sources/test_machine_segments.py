@@ -310,7 +310,6 @@ def sqlite_sources(tmp_path, monkeypatch, *, old=None, new=None):
     monkeypatch.setattr(machine_materialize, "get_config", lambda: cfg)
     monkeypatch.setattr("lynchpin.core.config.get_config", lambda: cfg)
     monkeypatch.setattr("lynchpin.analysis.daytime_correlates.get_config", lambda: cfg)
-    monkeypatch.setattr(machine, "default_route_interface", lambda: None)
     return current, legacy
 
 
