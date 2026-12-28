@@ -8,13 +8,25 @@ Reads ``urls JOIN visits`` (Chromium) or ``moz_places JOIN moz_historyvisits``
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
 from .web import WebHistoryVisit
 
-__all__ = ["iter_browser_db_visits", "BROWSER_DB_KINDS"]
+__all__ = ["ChromiumVisit", "iter_browser_db_visits", "BROWSER_DB_KINDS"]
+
+
+@dataclass(frozen=True)
+class ChromiumVisit(WebHistoryVisit):
+    """Native coordinates before canonical URL/time deduplication."""
+
+    visit_time: int
+    visit_id: int | None
+    from_visit: int | None
+    opener_visit: int | None
+
 
 # WebKit/Chrome epoch: 1601-01-01T00:00:00Z in microseconds
 _WEBKIT_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
@@ -25,7 +37,7 @@ _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 # Chromium: visit_time is microseconds since 1601-01-01
 _CHROMIUM_SQL = """
-    SELECT v.visit_time, u.url, u.title
+    SELECT v.visit_time, u.url, u.title, {coordinates}
     FROM visits v
     JOIN urls u ON v.url = u.id
     ORDER BY v.visit_time
@@ -98,18 +110,28 @@ def iter_browser_db_visits(
 
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        for ts_raw, url, title in conn.execute(sql, parameters):
+        if kind == "chromium":
+            # Older schemas may lack opener_visit. NULL means unavailable,
+            # while zero is a recorded absence of a link.
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(visits)")}
+            coordinates = ", ".join(
+                f"v.{name}" if name in columns else "NULL"
+                for name in ("id", "from_visit", "opener_visit")
+            )
+            sql = sql.format(coordinates=coordinates)
+        for ts_raw, url, title, *native in conn.execute(sql, parameters):
             if not url:
                 continue
             try:
                 dt = convert(int(ts_raw))
             except (ValueError, OSError, OverflowError):
                 continue
-            yield WebHistoryVisit(
-                timestamp=dt,
-                url=str(url),
-                title=str(title or ""),
-                source=label,
-            )
+            if kind == "chromium":
+                yield ChromiumVisit(
+                    dt, str(url), str(title or ""), label, int(ts_raw),
+                    native[0], native[1], native[2],
+                )
+            else:
+                yield WebHistoryVisit(dt, str(url), str(title or ""), label)
     finally:
         conn.close()

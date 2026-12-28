@@ -35,6 +35,9 @@ def test_live_profile_wal_visit_reaches_ordinary_history_reader(monkeypatch, tmp
     reports = webhistory.extract_browser_data(raw_dir=raw)
     visits = list(web.iter_file_visits(next(raw.glob("*.ndjson"))))
     assert reports[0]["kind"] == "live_profile"
+    row = json.loads(Path(reports[0]["path"]).read_text())
+    assert row["visit_id"] == 1
+    assert row["from_visit"] is None and row["opener_visit"] is None
     assert [(v.url, v.title, v.source) for v in visits] == [("https://wal.example/seen", "WAL", "live_profile:chrome")]
     archived = tmp_path / "archived.ndjson"
     archived.write_text('{"iso_time":"2025-08-19T00:00:00+00:00","url":"https://archive.example/","source":"takeout:export"}\n')
@@ -633,3 +636,44 @@ def test_webhistory_bounded_dry_run_does_not_read_retained_raw(monkeypatch, tmp_
     assert report["dedup"]["details"] == []
     assert all(p.read_bytes() == value for p, value in before.items())
     assert list(cfg.webhistory_raw_dir.iterdir()) == [stale_raw]
+
+
+def test_bounded_live_capture_preserves_native_links_across_revisions(monkeypatch, tmp_path):
+    from lynchpin.materializers import handlers
+    from lynchpin.sources.web import iter_file_visits
+
+    cfg, _, db, start, end = _bounded_history_fixture(monkeypatch, tmp_path)
+    with sqlite3.connect(db) as browser:
+        browser.execute("PRAGMA journal_mode=WAL")
+        browser.execute("PRAGMA locking_mode=EXCLUSIVE")
+        browser.execute("ALTER TABLE visits ADD COLUMN from_visit INTEGER DEFAULT 0")
+        browser.execute("ALTER TABLE visits ADD COLUMN opener_visit INTEGER DEFAULT 0")
+        browser.execute("UPDATE visits SET opener_visit=1 WHERE id=2")
+        browser.commit()
+
+        def capture():
+            handlers._materialize_webhistory(start=start, end=end)
+            receipt = json.loads((cfg.webhistory_report_dir / "last_run.json").read_text())
+            report, = receipt["extract"]["details"]
+            path = Path(report["path"])
+            row = json.loads(path.read_text())
+            assert row["snapshot_sha256"] == report["snapshot_sha256"]
+            assert report["snapshot_sha256"] in path.name
+            assert row["source"] == "live_profile:fixture"
+            assert row["visit_id"] == 2
+            assert row["visit_time"] == browser.execute(
+                "SELECT visit_time FROM visits WHERE id=2"
+            ).fetchone()[0]
+            return path, row
+
+        first, row = capture()
+        assert (row["from_visit"], row["opener_visit"]) == (0, 1)
+        original = first.read_bytes()
+        browser.execute("UPDATE visits SET from_visit=1, opener_visit=0 WHERE id=2")
+        browser.commit()
+        second, revised = capture()
+        assert (revised["from_visit"], revised["opener_visit"]) == (1, 0)
+        assert second != first
+        assert first.read_bytes() == original
+        assert len(list(iter_file_visits(cfg.webhistory_ndjson))) == 3
+    browser.close()

@@ -30,6 +30,17 @@ availability, coverage, provenance, iterators, and source-local summaries.
 
 Bounded webhistory maintenance queries only the live browser SQLite snapshot in the requested half-open logical-day window. It never opens historical browser databases, Takeout archives, or manual exports. Their retained canonical segments still contribute inside the replacement window, and earlier merged history remains intact. The receipt labels raw historical acquisition as not admitted; it does not certify new or changed archives as imported. Use explicit unbounded webhistory ingestion to acquire those inputs, or the existing `--merge-only --output` repair to rebuild a base from retained canonical segments. A changed or malformed canonical base refuses before live acquisition. Newly deduplicated segments carry a content digest in their names, so another same-day observation cannot replace an earlier subset. Filename date bounds select overlapping canonical segments; broad retained segments and the merged baseline can still require reads outside the requested dates. This is a native-acquisition bound, not a claim of strictly date-bounded canonical I/O.
 
+Live Chromium raw batches keep the native microsecond timestamp, visit ID,
+referring visit and opener visit before URL and time deduplication. Use the
+profile in `source` and the recovered SQLite snapshot's `snapshot_sha256`
+together with `visit_id`. IDs can be reused after a database is recreated.
+Zero records no link, null means the coordinate was unavailable, and a linked
+visit may fall outside the exported window. The snapshot digest in the raw
+filename preserves different observations on the same dates. The canonical
+history keeps its existing fields. Older four-field exports cannot supply
+missing links without another retained source.
+
+
 Gmail Takeout materialization retains full message bodies, headers, MIME data and encoded message content alongside summary previews. `find_materialized_gmail_messages` searches the retained body and headers. Undated messages remain in the canonical product with an explicit date status; date-bounded activity excludes them. An unreadable archive prevents replacement of the last complete Gmail product.
 
 The ordinary Raindrop reader uses the canonical CSV, including completed API metadata and highlights. Its schema 3 preserves full native metadata, parent-linked highlights, creation and update dates, observed active/trash state, and separate primary/API observation timestamps and provenance. Explicit CSV locations remain configured when missing, so an inaccessible override cannot silently select another export. It chooses one validated API bundle per rebuild and includes every bundle payload and marker in freshness checks. CSV and API details compete by export observation time; older API metadata cannot overwrite newer CSV details. API state and rich fields retain their own dated provenance when newer CSV details win. Missing input or an incomplete-only API history fails refresh and preserves the preceding product. Creation-day summaries count provider IDs once despite retained URL variants.

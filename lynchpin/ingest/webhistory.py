@@ -27,7 +27,7 @@ from ..core.errors import MaterializationError
 from ..core.io import latest_mtime_iso
 from ..core.primitives import date_to_dt_range, logical_date
 from ..core.parse import as_local
-from ..sources.browser_db import iter_browser_db_visits
+from ..sources.browser_db import ChromiumVisit, iter_browser_db_visits
 from ..sources.google_takeout import (
     discover_takeout_archives,
     iter_chrome_history_batches,
@@ -162,6 +162,8 @@ def extract_browser_data(
         timestamp_window = {"start": as_local(lower), "end": as_local(upper)}
     for path, profile_label in discover_profile_history_dbs():
         with snapshot_history_db(path) as snap:
+            with snap.open("rb") as handle:
+                snapshot_sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
             visits = list(
                 iter_browser_db_visits(
                     snap,
@@ -175,7 +177,9 @@ def extract_browser_data(
             f"live_{profile_label.replace('/', '_')}_history",
             visits,
             dry_run=dry_run,
+            snapshot_sha256=snapshot_sha256,
         )
+        report["snapshot_sha256"] = snapshot_sha256
         report["kind"] = "live_profile"
         report["profile"] = profile_label
         report["source_path"] = str(path)
@@ -212,6 +216,7 @@ def _write_raw_batch(
     visits: list[WebHistoryVisit],
     *,
     dry_run: bool = False,
+    snapshot_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Write a batch of WebHistoryVisit objects as NDJSON to raw_dir."""
     if not visits:
@@ -222,21 +227,33 @@ def _write_raw_batch(
     start = bounds["first_date"]
     end = bounds["last_date"]
     stem = source_name.rsplit(".", 1)[0]
-    out_path = raw_dir / f"{stem}_{start}_to_{end}.ndjson"
+    # Different observations can span the very same logical days. Never
+    # replace an earlier live export, including the old four-field batches.
+    suffix = f"_snapshot_{snapshot_sha256}" if snapshot_sha256 else ""
+    out_path = raw_dir / f"{stem}_{start}_to_{end}{suffix}.ndjson"
+
+    def raw_rows() -> Iterator[dict[str, object]]:
+        for v in visits:
+            row: dict[str, object] = {
+                "iso_time": v.timestamp.isoformat(),
+                "url": v.url,
+                "title": v.title,
+                "source": v.source,
+            }
+            if snapshot_sha256 and isinstance(v, ChromiumVisit):
+                row.update(
+                    snapshot_sha256=snapshot_sha256,
+                    visit_time=v.visit_time,
+                    visit_id=v.visit_id,
+                    from_visit=v.from_visit,
+                    opener_visit=v.opener_visit,
+                )
+            yield row
 
     if not dry_run:
         atomic_write_ndjson(
-            out_path,
-            (
-                {
-                    "iso_time": v.timestamp.isoformat(),
-                    "url": v.url,
-                    "title": v.title,
-                    "source": v.source,
-                }
-                for v in visits
-            ),
-            dumps=lambda row: json.dumps(row, ensure_ascii=False),
+            out_path, raw_rows(), dumps=lambda row: json.dumps(row, ensure_ascii=False),
+            preserve_unchanged=True,
         )
 
     return {
@@ -361,7 +378,9 @@ def dedup_raw_files(
         bounds = _visit_date_bounds([v.timestamp for v in unique])
         start = bounds["first_date"]
         end = bounds["last_date"]
-        stem = raw_path.stem.rsplit(".", 1)[0]
+        # The canonical name already has its own content digest. Carrying
+        # both digests can exceed the filesystem component length.
+        stem = re.sub(r"_snapshot_[0-9a-f]{64}$", "", raw_path.stem).rsplit(".", 1)[0]
         # Date bounds are not a content identity: a later live snapshot can
         # contain new visits on exactly the same dates. Never overwrite the
         # earlier subset that still contributes retained canonical history.

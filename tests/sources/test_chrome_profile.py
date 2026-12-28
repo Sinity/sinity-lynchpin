@@ -40,3 +40,25 @@ def test_snapshot_of_exclusively_locked_history_returns_committed_wal_rows(tmp_p
     finally:
         browser.rollback()
         browser.close()
+
+
+def test_snapshot_refuses_journal_changes_during_copy(tmp_path, monkeypatch):
+    import pytest
+    from lynchpin.core.errors import SourceUnavailableError
+
+    history = tmp_path / "History"
+    with sqlite3.connect(history) as db:
+        db.execute("CREATE TABLE visits(id INTEGER PRIMARY KEY)")
+    db.close()
+    copy = chrome_profile.shutil.copyfile
+
+    def change_journal(src, dst):
+        copy(src, dst)
+        if src == history:
+            with (tmp_path / "History-journal").open("ab") as journal:
+                journal.write(b"x")
+
+    monkeypatch.setattr(chrome_profile.shutil, "copyfile", change_journal)
+    with pytest.raises(SourceUnavailableError, match="stable History"):
+        with chrome_profile.snapshot_history_db(history):
+            pytest.fail("unstable copy escaped")

@@ -23,6 +23,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, NamedTuple, Optional
 
+from ..core.errors import SourceUnavailableError
+
 #: Env override: colon-separated absolute paths to Chrome ``History`` files.
 CHROME_PROFILE_DBS_ENV = "LYNCHPIN_CHROME_PROFILE_DBS"
 
@@ -66,6 +68,36 @@ def _profile_label(history: Path) -> str:
     return browser if profile == "Default" else f"{browser}/{profile}"
 
 
+def _file_state(path: Path) -> tuple[int, ...] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _copy_stable_history(path: Path, staged: Path) -> Path:
+    # WAL checkpoint, sidecar creation/removal and main-file replacement
+    # must all invalidate the attempt before SQLite recovers the copy.
+    files = [path, *(path.with_name(path.name + s) for s in _SIDECAR_SUFFIXES)]
+    for _ in range(3):
+        before = [_file_state(p) for p in files]
+        try:
+            for src, state in zip(files, before, strict=True):
+                dst = staged / src.name
+                if state is None:
+                    dst.unlink(missing_ok=True)
+                else:
+                    shutil.copyfile(src, dst)
+        except FileNotFoundError:
+            continue
+        if before[0] and before == [_file_state(p) for p in files]:
+            return staged / path.name
+    raise SourceUnavailableError(
+        "webhistory", path=str(path), reason="no stable History and journal snapshot"
+    )
+
+
 @contextmanager
 def snapshot_history_db(path: Path) -> Iterator[Path]:
     """Snapshot a live History DB, including committed WAL transactions.
@@ -79,12 +111,7 @@ def snapshot_history_db(path: Path) -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="lynchpin-chrome-") as tmp:
         staged = Path(tmp) / "staged"
         staged.mkdir()
-        copy = staged / path.name
-        shutil.copyfile(path, copy)
-        for suffix in _SIDECAR_SUFFIXES:
-            sidecar = path.with_name(path.name + suffix)
-            if sidecar.is_file():
-                shutil.copyfile(sidecar, staged / sidecar.name)
+        copy = _copy_stable_history(path, staged)
         dst = Path(tmp) / "History"
         with closing(sqlite3.connect(copy)) as source:
             with closing(sqlite3.connect(dst)) as target:
