@@ -55,12 +55,11 @@ def test_public_focus_serves_the_previous_cut_until_refresh_succeeds(monkeypatch
 
     clock = [1000.0]
     monkeypatch.setattr(materialization, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(materialization, "_PRODUCT_REFRESHED_AT", {})
     monkeypatch.setattr(materialization, "_READ_CONVERGENCE_CACHE", {})
     monkeypatch.setattr(materialization, "_READ_CONVERGENCE_FLIGHTS", {})
 
     requests = []
-    monkeypatch.setattr(materialization, "request_convergence", lambda: requests.append(1) or {"requested": True})
+    monkeypatch.setattr(materialization, "_submit_convergence", lambda: requests.append(1) or {"requested": True})
 
     def query():
         result = lynchpin_personal(action="activity", view="focus", start=str(today), end=str(today))
@@ -102,7 +101,7 @@ def test_public_focus_serves_the_previous_cut_until_refresh_succeeds(monkeypatch
     )
     retained = query()
     assert retained["data"][0]["active_hours"] == 1.0
-    failure = retained["meta"]["last_refresh_failure"]
+    failure = retained["meta"]["convergence"]["last_run"]
     assert failure["status"] == "failed"
     assert failure["failed_steps"] == ["materialize:activitywatch_event_index"]
     assert "private diagnostic" not in json.dumps(retained)

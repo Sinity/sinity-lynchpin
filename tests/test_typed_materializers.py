@@ -53,8 +53,6 @@ def production_harness(monkeypatch, handlers, receipts):
         _record_materialization_step=lambda _refresh, product, status, *_args, **_kwargs: receipts.append((product, status)),
         _int_or_none=lambda value: value,
         _window_payload=lambda value: [item.isoformat() for item in value] if value else None,
-        _PRODUCT_REFRESHED_AT={},
-        monotonic=lambda: 1.0,
     ))
 
 
@@ -413,8 +411,6 @@ def test_nightly_maintenance_advances_a_long_source_backlog_in_bounded_chunks(mo
         _record_materialization_step=lambda *_args, **_kwargs: None,
         _int_or_none=lambda value: value,
         _window_payload=lambda value: [day.isoformat() for day in value] if value else None,
-        _PRODUCT_REFRESHED_AT={},
-        monotonic=lambda: 1.0,
     )
     monkeypatch.setattr(production, "_audit", lambda: audit)
     product = PRODUCT_CATALOG["atuin"]
@@ -542,8 +538,6 @@ def test_production_failure_blocks_reusable_child_and_preserves_sibling(monkeypa
         _record_materialization_step=lambda _refresh, product, status, *_args, **_kwargs: receipts.append((product, status)),
         _int_or_none=lambda value: value,
         _window_payload=lambda value: [item.isoformat() for item in value] if value else None,
-        _PRODUCT_REFRESHED_AT={},
-        monotonic=lambda: 1.0,
     ))
     plan = planned(spec("parent"), spec("child", dependencies=("parent",)))
     steps = tuple(replace_step(step, action="materialize") for step in plan.steps)

@@ -391,28 +391,36 @@ def _candidate_receipts(canonical: Path) -> list[Path]:
     return receipts
 
 
-def latest_refresh_failure() -> dict[str, object] | None:
-    """Describe the last abandoned attempt since publication, without private errors."""
-    try:
-        canonical = substrate_path()
-        receipts = _candidate_receipts(canonical)
-        if not receipts:
-            return None
+def latest_refresh_attempt() -> dict[str, Any] | None:
+    """Compare the serving publication with the newest abandoned candidate."""
+    from .status_manifest import load_current_substrate_status_manifest
+
+    canonical = substrate_path()
+    manifest = load_current_substrate_status_manifest(canonical)
+    published = None
+    if manifest and manifest.get("publication_at"):
+        published = datetime.fromisoformat(manifest["publication_at"]).astimezone(UTC)
+    elif canonical.exists():
+        raise ValueError("no verified publication time")
+    receipts = _candidate_receipts(canonical)
+    if receipts:
         latest = receipts[0]
-        stamp = latest.stat().st_mtime
-        if canonical.exists() and stamp <= canonical.stat().st_mtime:
-            return None
-        receipt = json.loads(latest.read_text(encoding="utf-8"))
-        return {
-            "attempt": receipt["candidate_attempt_id"],
-            "status": receipt["status"],
-            "recorded_at": datetime.fromtimestamp(stamp, UTC).isoformat(),
-            "failed_steps": [
-                row["step"] for row in receipt["run_steps"] if row.get("status") == "error"
-            ],
-        }
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {"status": "receipt_unavailable"}
+        # Failed candidates have no publication timestamp. The receipt is
+        # written atomically on abandonment, even for an interrupted writer.
+        recorded = datetime.fromtimestamp(latest.stat().st_mtime, UTC)
+        if published is None or recorded >= published:
+            receipt = json.loads(latest.read_text(encoding="utf-8"))
+            return {
+                "attempt": receipt["candidate_attempt_id"],
+                "status": receipt["status"],
+                "recorded_at": recorded.isoformat(),
+                "failed_steps": [
+                    row["step"] for row in receipt["run_steps"] if row.get("status") == "error"
+                ],
+            }
+    if published is not None:
+        return {"status": "published", "recorded_at": published.isoformat()}
+    return None
 
 
 def _prune_candidate_receipts(canonical: Path) -> tuple[Path, ...]:

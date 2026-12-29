@@ -62,17 +62,8 @@ def _public_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, A
 
         with observed_product_reads() as limited:
             result = fn(*args, **kwargs)
-        if background and limited:
-            # Finish reading before requesting a switch. A single incremental
-            # job owns shared dependencies and promotes the resulting facts.
-            from lynchpin.substrate.connection import latest_refresh_failure
-
-            failure = latest_refresh_failure()
-            meta = result.setdefault("meta", {})
-            if any(item.convergeable for item in limited):
-                meta["convergence"] = request_convergence()
-            if failure:
-                meta["last_refresh_failure"] = failure
+        if background and any(item.convergeable for item in limited):
+            result.setdefault("meta", {})["convergence"] = request_convergence()
         return _label_limited_reads(result, limited)
 
     return app.tool(annotations=_tool_annotations(name))(route)

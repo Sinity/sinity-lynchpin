@@ -173,10 +173,10 @@ MaterializationStatus = Literal[
 ]
 MaterializationBudget = Literal["inline", "manual"]
 
-# Nested readers may share one recent tail refresh; long-lived MCP processes
-# must observe later input after the same bounded freshness interval.
-_PRODUCT_REFRESHED_AT: dict[str, float] = {}
 _MATERIALIZATION_RECEIPT_LOCK = Lock()
+# An incremental run can take over an hour. Live sources advance during
+# the run itself, so a newer input alone must not trigger another run.
+BACKGROUND_REFRESH_INTERVAL = timedelta(days=1)
 READ_CONVERGENCE_FRESHNESS_SECONDS = 30.0
 # Incremental maintenance republishes this trailing span of a generation;
 # older history changes only through explicit repair operations.
@@ -189,11 +189,6 @@ CONVERGE_COMMAND = ("agentctl", "job", "start", "--if-idle", "--json", "lynchpin
 _READ_CONVERGENCE_LOCK = Lock()
 _READ_CONVERGENCE_FLIGHTS: dict[str, Future["MaterializationResult"]] = {}
 _READ_CONVERGENCE_CACHE: dict[str, tuple[float, "MaterializationResult"]] = {}
-
-
-def _product_recently_refreshed(name: str) -> bool:
-    refreshed = _PRODUCT_REFRESHED_AT.get(name)
-    return refreshed is not None and monotonic() - refreshed < READ_CONVERGENCE_FRESHNESS_SECONDS
 
 
 @dataclass(frozen=True)
@@ -989,8 +984,28 @@ def _latest_full_build(conn: Any) -> dict[str, Any] | None:
 
 
 def request_convergence() -> dict[str, Any]:
-    """Ask AgentCTL to run the converge operation unless one is already active."""
+    """Throttle automatic requests across callers and restarts, including failures."""
+    from .substrate.connection import latest_refresh_attempt
+
     require_product_writes("converge")
+    try:
+        last = latest_refresh_attempt()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return {"requested": False, "reason": f"cannot verify last refresh ({type(exc).__name__})"}
+    if last:
+        retry = datetime.fromisoformat(last["recorded_at"]) + BACKGROUND_REFRESH_INTERVAL
+        if datetime.now(timezone.utc) <= retry:
+            return {
+                "requested": False, "last_run": last, "retry_after": retry.isoformat(),
+                "reason": "automatic refresh waits 24 hours after publication or a failed attempt",
+            }
+    result = _submit_convergence()
+    if last:
+        result["last_run"] = last
+    return result
+
+
+def _submit_convergence() -> dict[str, Any]:
     try:
         result = subprocess.run(
             CONVERGE_COMMAND, capture_output=True, text=True, timeout=60, check=False
@@ -1007,6 +1022,8 @@ def request_convergence() -> dict[str, Any]:
     if not isinstance(job, dict):
         return {"requested": False, "error": "AgentCTL returned no job confirmation"}
     job = {key: job[key] for key in ("job_id", "task_id", "phase", "skipped", "active") if key in job}
+    if job.get("skipped"):
+        return {"requested": False, "job": job, "reason": "convergence already queued or running"}
     return {"requested": True, "job": job}
 
 
@@ -1016,8 +1033,8 @@ def _ensure_substrate_materialized_for_read(
 ) -> MaterializationResult:
     """Serve the published generation and request convergence when stale.
 
-    Reads never build a generation in-process. A stale window starts the
-    AgentCTL ``converge`` operation (at most one at a time), except inside
+    Reads never build a generation in-process. A stale window can request
+    the rate-limited AgentCTL ``converge`` operation, except inside
     ``observed_product_reads``. Either way the read is answered from the
     published generation, labelled with its publication time.
     """
@@ -1052,7 +1069,7 @@ def _ensure_substrate_materialized_for_read(
         requested = (
             "converge requested through AgentCTL"
             if convergence.get("requested")
-            else f"converge request failed: {convergence.get('error')}"
+            else convergence.get("reason") or f"converge request failed: {convergence.get('error')}"
         )
     else:
         requested = "converge cannot republish this window"
@@ -1165,10 +1182,9 @@ def _materialized_enough_for_window(
     window: tuple[date, date] | None,
     *,
     just_refreshed: bool = False,
-    recently_refreshed: bool = False,
 ) -> bool:
     if window is None:
-        return not row.tail_stale or just_refreshed or recently_refreshed
+        return not row.tail_stale or just_refreshed
     contract = source_contract(row.name)
     if row.name in {"activitywatch", "activitywatch_event_index"}:
         # ActivityWatch products have a known first and last date. A request
@@ -1183,10 +1199,10 @@ def _materialized_enough_for_window(
         requested_last = window[1] - timedelta(days=1)
         if requested_last > row.last_date:
             if row.status != "ready" and row.tail_stale:
-                return just_refreshed or recently_refreshed
+                return just_refreshed
             return False
         if row.status != "ready" and row.tail_stale and not just_refreshed:
-            return recently_refreshed or window[1] < logical_date(datetime.now().astimezone())
+            return window[1] < logical_date(datetime.now().astimezone())
         return True
     if contract.collection_model in {"derived", "stage"} or contract.query_mode == "substrate":
         if not getattr(row, "computed_windows", ()) and not row.covered_dates and (row.first_date is None or row.last_date is None):
@@ -1199,7 +1215,7 @@ def _materialized_enough_for_window(
     if row.status != "ready" and row.tail_stale and not just_refreshed:
         # Historical windows can reuse the index; current windows require a
         # refresh within the bounded freshness interval.
-        return recently_refreshed or window[1] < logical_date(datetime.now().astimezone())
+        return window[1] < logical_date(datetime.now().astimezone())
     return True
 
 

@@ -161,11 +161,11 @@ def ensure_materialized(
     if (
         name == "activity_content"
         and budget != "observed"
-        and audit._product_recently_refreshed(name)
+        and _recently_materialized(before, seconds=audit.READ_CONVERGENCE_FRESHNESS_SECONDS)
         and not force
     ):
         sufficient = before.status == "ready" and audit._materialized_enough_for_window(
-            before, window, recently_refreshed=True
+            before, window
         )
         status = "ready" if sufficient else "failed"
         return audit._materialization_result(
@@ -186,11 +186,7 @@ def ensure_materialized(
     if (
         not force
         and (before.status == "ready" or before.tail_stale)
-        and audit._materialized_enough_for_window(
-            before,
-            window,
-            recently_refreshed=budget != "observed" and audit._product_recently_refreshed(name),
-        )
+        and audit._materialized_enough_for_window(before, window)
     ):
         return audit._materialization_result(
             before,
@@ -326,7 +322,6 @@ def ensure_materialized(
         )
 
     after = audit._audit_one(name, cfg=cfg)
-    audit._PRODUCT_REFRESHED_AT[name] = audit.monotonic()
     enough_for_window = audit._materialized_enough_for_window(after, window, just_refreshed=True)
     after_usable = after.status == "ready" or after.tail_stale
     status = "updated" if after_usable and enough_for_window else "failed"
@@ -472,7 +467,7 @@ def plan_materializations(
     return steps
 
 
-def _recently_materialized(row: Any) -> bool:
+def _recently_materialized(row: Any, *, seconds: float = _MAINTENANCE_DEBOUNCE_SECONDS) -> bool:
     """Prevent a live tail from invalidating the run that just produced it."""
     mtimes = [
         path.stat().st_mtime
@@ -482,7 +477,7 @@ def _recently_materialized(row: Any) -> bool:
     if not mtimes:
         return False
     age_seconds = datetime.now(timezone.utc).timestamp() - max(mtimes)
-    return 0 <= age_seconds <= _MAINTENANCE_DEBOUNCE_SECONDS
+    return 0 <= age_seconds <= seconds
 
 
 def materializer_dependency_model(plan: Iterable[PlanStep]) -> tuple[PlanStep, ...]:
@@ -611,7 +606,6 @@ def run_materialization_plan(
             started_at=started,
             finished_at=datetime.now(timezone.utc),
         )
-        audit._PRODUCT_REFRESHED_AT[step.product] = audit.monotonic()
         emit(step, "succeeded", effective_window=audit._window_payload(effective_window), elapsed_seconds=round((datetime.now(timezone.utc) - started).total_seconds(), 3), row_count=row_count)
         with ran_lock:
             ran.append(replace(step, effective_window=effective_window))

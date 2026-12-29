@@ -16,7 +16,6 @@ def test_unbounded_stale_read_requires_a_recent_refresh():
     row = replace(_row("activitywatch_event_index", last=date(2026, 8, 1), status="partial"), tail_stale=True)
     assert not materialization._materialized_enough_for_window(row, None)
     assert materialization._materialized_enough_for_window(row, None, just_refreshed=True)
-    assert materialization._materialized_enough_for_window(row, None, recently_refreshed=True)
 
 
 def test_prepared_activitywatch_keeps_closed_history_when_only_tail_is_stale(monkeypatch):
@@ -91,8 +90,8 @@ def test_activity_content_cooldown_requires_requested_coverage(monkeypatch, tmp_
         covered_dates=(date(2026, 8, 1),),
     )
     monkeypatch.setattr(materialization, "_audit_one", lambda *_args, **_kwargs: row)
-    monkeypatch.setattr(materialization, "_product_recently_refreshed", lambda _name: True)
-    monkeypatch.setattr(production, "run_materialization_plan", lambda *_args, **_kwargs: pytest.fail("cooldown must not start a rebuild"))
+    row.materialized_paths[0].touch()
+    monkeypatch.setattr(production, "handler_registry", lambda: pytest.fail("cooldown must not start a rebuild"))
     result = production.ensure_materialized("activity_content", window=(date(2026, 8, 1), end))
     assert result.status == expected
     assert result.changed is False
@@ -852,3 +851,65 @@ def test_content_days_before_the_first_activitywatch_event_are_a_known_bound(mon
     with materialization.prepared_product_reads():
         result = materialization.ensure_materialized("activity_content", window=(date(2026, 7, 1), date(2026, 8, 6)))
     assert result.status == expected
+
+
+def _read_stale_web_after_restart(root):
+    from unittest.mock import patch
+    from lynchpin.mcp.tools.public import lynchpin_personal
+
+    row = _retained_product(root, "webhistory", status="partial", reason="live inputs advanced")
+    with (
+        patch.object(materialization, "_audit_one", return_value=row),
+        patch.object(materialization, "_submit_convergence", side_effect=AssertionError("unexpected job")),
+        patch("lynchpin.sources.web._iter_all_visits", return_value=iter(())),
+    ):
+        result = lynchpin_personal(action="web", start="2026-08-01", end="2026-08-03")
+        assert result["ok"], result
+        return result["meta"]["convergence"]
+
+
+@pytest.mark.parametrize("outcome", ["published", "failed"])
+def test_restart_respects_the_latest_refresh_attempt(tmp_path, outcome, monkeypatch):
+    from datetime import datetime, timezone
+    import json
+    import multiprocessing
+    import os
+    from lynchpin.substrate.connection import _write_candidate_receipt, substrate_path
+    from lynchpin.substrate.status_manifest import substrate_status_manifest_path
+
+    canonical = substrate_path()
+    canonical.write_bytes(b"fixture")
+    now = datetime.now(timezone.utc)
+    older = now - timedelta(days=2)
+    recent = now - timedelta(minutes=5)
+    receipt = _write_candidate_receipt(
+        canonical, attempt_id="f" * 32, logical_refresh_id="next", status="failed",
+        error=RuntimeError("abandoned"),
+    )
+
+    def record(published, failed):
+        os.utime(receipt, (failed.timestamp(), failed.timestamp()))
+        substrate_status_manifest_path(canonical).write_text(json.dumps({
+            "dataset": "evidence_graph_substrate", "publication_at": published.isoformat(),
+            "substrate_size_bytes": canonical.stat().st_size,
+            "substrate_mtime_ns": canonical.stat().st_mtime_ns,
+        }))
+
+    if outcome == "published":
+        record(recent, older)
+    else:
+        record(older, recent)
+    first = _read_stale_web_after_restart(tmp_path)
+    with multiprocessing.get_context("spawn").Pool(1) as restarted:
+        second = restarted.apply(_read_stale_web_after_restart, (tmp_path,))
+    assert first == second
+    assert not first["requested"] and "24 hours" in first["reason"]
+    assert first["last_run"]["status"] == outcome
+    stamp = datetime.fromisoformat(first["last_run"]["recorded_at"])
+    assert abs(stamp - recent) < timedelta(seconds=1)
+    assert datetime.fromisoformat(first["retry_after"]) == stamp + timedelta(days=1)
+    substrate_status_manifest_path(canonical).unlink()
+    assert "cannot verify" in materialization.request_convergence()["reason"]
+    record(older, older - timedelta(hours=1))
+    monkeypatch.setattr(materialization, "_submit_convergence", lambda: {"requested": True})
+    assert materialization.request_convergence()["requested"]

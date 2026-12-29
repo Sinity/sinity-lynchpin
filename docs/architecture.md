@@ -212,12 +212,19 @@ answer. A `read` action never requests work.
 A personal `converge` action requests one background job after the read if
 incremental maintenance can help. The same AgentCTL `converge` operation
 refreshes shared inputs and publishes the substrate for daily and media
-queries. Its `--if-idle` check covers concurrent requests across clients.
-`meta.convergence` identifies the job, an already active job or a submission
-error. `meta.last_refresh_failure` describes the latest failed candidate since
-publication, including failed steps when recorded. This is evidence about the
-whole job. A failed step may concern a different input. A later query sees
-whatever has successfully published by then.
+queries. Live inputs can advance during a run. Automatic requests therefore
+wait 24 hours after the latest publication or abandoned candidate, whichever
+is newer. Every process reads the verified manifest's `publication_at` and
+the newest candidate receipt's modification time. A missing or unreadable
+publication time on an existing generation prevents an automatic request.
+AgentCTL's `--if-idle` covers simultaneous requests. Explicit operations do
+not use this delay.
+
+`meta.convergence` identifies the job or explains why none was started.
+`last_run` gives the time and outcome when known, including failed steps
+when recorded. Those steps describe the shared job and may concern a
+different input. During the waiting period `retry_after` gives the next
+eligible time. A later query sees whatever has successfully published by then.
 
 An unpinned substrate read compares the published
 generation with current inputs for the requested window

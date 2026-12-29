@@ -105,6 +105,6 @@ def _no_live_convergence(request, monkeypatch):
 
     monkeypatch.setattr(
         materialization,
-        "request_convergence",
+        "_submit_convergence",
         lambda: {"requested": False, "error": "convergence disabled in tests"},
     )
