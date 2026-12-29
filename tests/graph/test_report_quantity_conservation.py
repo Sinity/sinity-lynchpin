@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from lynchpin.core.evidence_graph import EvidenceGraph
-from lynchpin.graph.work_correlation import correlate_work_days, work_day_correlations
+from lynchpin.graph.work_correlation import work_day_correlations
 
 UTC = timezone.utc
 DAY = date(2026, 6, 6)
@@ -96,17 +96,6 @@ def test_focus_rollup_is_the_total_when_spans_are_filtered(monkeypatch: pytest.M
     rows = work_day_correlations(start=DAY, end=DAY, graph=_graph(nodes))
 
     assert rows[0].focus_minutes == 40.0
-
-
-def test_direct_correlation_resolves_span_and_rollup_inputs() -> None:
-    rows = correlate_work_days(
-        focus_spans=[
-            SimpleNamespace(project="lynchpin", start=datetime(2026, 6, 6, 10, tzinfo=UTC), duration_s=3600),
-            SimpleNamespace(project="lynchpin", date=DAY, duration_s=3600),
-        ]
-    )
-
-    assert rows[0].focus_minutes == 60.0
 
 
 def test_circadian_peak_is_independent_of_hourly_row_order(monkeypatch: pytest.MonkeyPatch) -> None:

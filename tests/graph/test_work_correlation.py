@@ -1,307 +1,137 @@
+"""Project-day totals and relationships from the evidence graph."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from types import SimpleNamespace
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 
+from lynchpin.core.evidence_graph import EvidenceEdge, EvidenceGraph, EvidenceNode
 from lynchpin.graph.work_correlation import (
-    correlate_work_days,
+    dataset_correlations,
     render_work_correlation_summary,
     render_work_day_correlations,
     strongest_work_correlations,
     summarize_work_correlations,
     work_day_correlations,
 )
-from lynchpin.sources.github import GitHubActor, GitHubItem
-
 
 UTC = timezone.utc
 
 
-def test_correlate_work_days_joins_project_day_evidence() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    issue = GitHubItem(
-        repo="sinity-lynchpin",
-        slug="Sinity/sinity-lynchpin",
-        kind="issue",
-        number=17,
-        title="Fix correlation",
-        state="closed",
-        url="https://github.com/Sinity/sinity-lynchpin/issues/17",
-        author=GitHubActor("Sinity"),
-        labels=(),
-        body="implemented by commit",
-        comments=(),
-        created_at=when,
-        updated_at=when,
-        closed_at=when,
+def _make_graph():
+    nodes: list[EvidenceNode] = []
+    edges: list[EvidenceEdge] = []
+    projects = ["sinity-lynchpin", "polylogue", "sinex"]
+    for i in range(5):
+        day = date(2026, 5, 1) + timedelta(days=i)
+        proj = projects[i % 3]
+        nodes.append(EvidenceNode(
+            id=f"commit:{proj}:{i}",
+            kind="commit",
+            source="git",
+            date=day,
+            project=proj,
+            summary=f"commit {i}",
+            payload={"commit": f"sha{i}", "github_refs": {"prs": [i + 100], "issues": []}},
+        ))
+        nodes.append(EvidenceNode(
+            id=f"focus:{proj}:{i}",
+            kind="focus_day",
+            source="activitywatch",
+            date=day,
+            project=proj,
+            summary="focus",
+            payload={"duration_s": 3600 + i * 600},
+        ))
+        nodes.append(EvidenceNode(
+            id=f"term:{proj}:{i}",
+            kind="terminal_session",
+            source="terminal",
+            date=day,
+            project=proj,
+            summary="term",
+            payload={"duration_s": 600 + i * 60, "command_count": 5 + i},
+        ))
+        nodes.append(EvidenceNode(
+            id=f"ghref:{proj}:{i}",
+            kind="github_pr",
+            source="github",
+            date=day,
+            project=proj,
+            summary="pr",
+            payload={"kind": "pr", "number": i + 200, "lifecycle": "executed"},
+        ))
+        nodes.append(EvidenceNode(
+            id=f"rawlog:{proj}:{i}",
+            kind="raw_log",
+            source="raw_log",
+            date=day,
+            project=proj,
+            summary="rl",
+            payload={"source_path": f"/log/{i}.md", "line_no": str(i)},
+        ))
+        # add some edges (relations) for dataset_correlations
+        edges.append(EvidenceEdge(
+            source_id=f"focus:{proj}:{i}",
+            target_id=f"term:{proj}:{i}",
+            relation="temporal_overlap",
+            evidence=f"focus-term {i}",
+            weight=0.5 + i * 0.2,
+        ))
+        edges.append(EvidenceEdge(
+            source_id=f"ghref:{proj}:{i}",
+            target_id=f"commit:{proj}:{i}",
+            relation="same_project_day",
+            evidence=f"github-commit {i}",
+            weight=0.7,
+        ))
+    return EvidenceGraph(
+        start=date(2026, 5, 1),
+        end=date(2026, 5, 5),
+        generated_at=datetime(2026, 5, 6, tzinfo=UTC),
+        mode="materialized",
+        nodes=tuple(nodes),
+        edges=tuple(edges),
+        caveats=(),
     )
 
-    rows = correlate_work_days(
-        git_facts=[
-            SimpleNamespace(
-                repo="sinity-lynchpin",
-                commit="abc1234",
-                authored_at=when,
-                subject="fix: correlate work evidence closes #17",
-            )
-        ],
-        github_items=[issue],
 
-        raw_log_entries=[
-            SimpleNamespace(
-                timestamp=when,
-                text="lynchpin current-state correlation work",
-                source_path="/realm/data/knowledgebase/logs.raw-log.md",
-                line_no=42,
-            )
-        ],
-        focus_spans=[
-            SimpleNamespace(
-                project="sinity-lynchpin",
-                start=when,
-                duration_s=3600,
-            )
-        ],
-        shell_sessions=[
-            SimpleNamespace(
-                project="sinity-lynchpin",
-                start=when,
-                duration_s=600,
-                command_count=4,
-            )
-        ],
-    )
-
-    assert len(rows) == 1
-    row = rows[0]
-    assert row.project == "sinity-lynchpin"
-    assert row.commit_count == 1
-    assert row.github_refs == ("issue#17",)
-    assert row.github_lifecycles["executed"] == 1
-    assert row.raw_log_count == 1
-    assert row.raw_log_refs == ("/realm/data/knowledgebase/logs.raw-log.md:42",)
-    assert row.focus_minutes == 60
-    assert row.shell_command_count == 4
-    assert row.sources == ("activitywatch", "git", "github", "raw_log", "terminal")
-    assert row.has_cross_source_support is True
+def test_project_days_preserve_evidence_and_count_only_direct_relations():
+    graph = _make_graph()
+    rows = work_day_correlations(start=graph.start, end=graph.end, graph=graph)
+    assert [row.focus_minutes for row in rows] == [60, 70, 80, 90, 100]
+    assert all(row.commit_count == row.raw_log_count == 1 for row in rows)
+    assert sum(row.shell_command_count for row in rows) == 35
+    assert rows[0].github_refs == ("pr#100", "pr#200")
+    assert rows[0].github_lifecycles == {"executed": 1}
+    assert strongest_work_correlations(rows, limit=1) == (rows[-1],)
+    summary = summarize_work_correlations(rows)
+    assert summary.source_counts == dict.fromkeys(("git", "github", "raw_log", "activitywatch", "terminal"), 5)
+    assert summary.source_pair_counts["activitywatch+git"] == 5
+    assert "activitywatch+git=5" in render_work_correlation_summary(summary)
+    relations = dataset_correlations(graph, limit=8, include_analysis=False)
+    assert [row.sources for row in relations] == [("activitywatch", "terminal")]
+    assert relations[0].relation_counts == {"temporal_overlap": 5}
 
 
-def test_render_work_day_correlations_keeps_source_columns() -> None:
-    row = correlate_work_days(
-        git_facts=[SimpleNamespace(repo="polylogue", commit="a",
-                                   authored_at=datetime(2026, 5, 5, 12, tzinfo=UTC), subject="fix: example")]
-    )[0]
-
-    rendered = render_work_day_correlations([row])
-
-    assert "Commits" in rendered
-    assert "Raw Log" in rendered
-    assert "polylogue" in rendered
-
-
-def test_render_work_day_correlations_compacts_large_github_ref_lists() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    rows = correlate_work_days(
-        git_facts=[
-            SimpleNamespace(
-                repo="polylogue",
-                commit=str(number),
-                authored_at=when,
-                subject=f"fix: compact refs (#{number})",
-            )
-            for number in range(1, 11)
-        ],
-    )
-
+def test_project_days_report_missing_support_and_compact_references():
+    graph = _make_graph()
+    commit, focus = graph.nodes[:2]
+    graph = replace(graph, nodes=(
+        replace(commit, payload={"commit": "abc", "github_refs": {"prs": list(range(1, 11))}}),
+        replace(focus, date=graph.end),
+    ), edges=())
+    rows = work_day_correlations(start=graph.start, end=graph.end, graph=graph)
+    summary = summarize_work_correlations(rows)
+    assert summary.git_without_focus == summary.focus_without_git == 1
+    assert summary.cross_source_row_count == 0
     rendered = render_work_day_correlations(rows)
-
+    assert "Commits" in rendered and "Raw Log" in rendered
     assert "pr#1, pr#2, pr#3, pr#4, pr#5, pr#6, pr#7, pr#8 (+2 more)" in rendered
     assert "pr#9" not in rendered
 
 
-def test_correlate_work_days_extracts_raw_log_project_mentions() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    rows = correlate_work_days(
-        raw_log_entries=[
-            SimpleNamespace(
-                timestamp=when,
-                text="polylogue and raw-log analysis for current state",
-                source_path="logs.raw-log.md",
-                line_no=7,
-            )
-        ]
-    )
-
-    assert [(row.project, row.raw_log_count) for row in rows] == [
-        ("knowledgebase", 1),
-        ("polylogue", 1),
-    ]
-
-
-def test_correlate_work_days_uses_bounded_raw_log_project_mentions() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    rows = correlate_work_days(
-        raw_log_entries=[
-            SimpleNamespace(
-                timestamp=when,
-                text="sinexical phrasing should not count, but sinex-target-vision should",
-                source_path="logs.raw-log.md",
-                line_no=7,
-            )
-        ]
-    )
-
-    assert [(row.project, row.raw_log_count) for row in rows] == [
-        ("sinex-target-vision", 1),
-    ]
-
-
-def test_correlate_work_days_uses_logical_day_for_timestamped_sources() -> None:
-    overnight = datetime(2026, 5, 6, 3, tzinfo=UTC)
-
-    rows = correlate_work_days(
-        git_facts=[
-            SimpleNamespace(
-                repo="sinity-lynchpin",
-                commit="abc1234",
-                authored_at=overnight,
-                subject="fix: overnight work",
-            )
-        ],
-        focus_spans=[
-            SimpleNamespace(project="sinity-lynchpin", start=overnight, duration_s=60)
-        ],
-        shell_sessions=[
-            SimpleNamespace(
-                project="sinity-lynchpin",
-                start=overnight,
-                duration_s=60,
-                command_count=1,
-            )
-        ],
-    )
-
-    assert len(rows) == 1
-    assert rows[0].date.isoformat() == "2026-05-05"
-    assert rows[0].sources == ("activitywatch", "git", "terminal")
-
-
-def test_correlate_work_days_accepts_preaggregated_focus_days() -> None:
-    rows = correlate_work_days(
-        focus_spans=[
-            SimpleNamespace(
-                project="sinity-lynchpin",
-                date=datetime(2026, 5, 5, tzinfo=UTC).date(),
-                duration_s=1800,
-            )
-        ]
-    )
-
-    assert len(rows) == 1
-    assert rows[0].date.isoformat() == "2026-05-05"
-    assert rows[0].focus_minutes == 30
-
-
-def test_summarize_work_correlations_reports_join_strength_and_gaps() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    rows = correlate_work_days(
-        git_facts=[
-            SimpleNamespace(
-                repo="sinity-lynchpin",
-                commit="abc1234",
-                authored_at=when,
-                subject="feat: correlated",
-            ),
-            SimpleNamespace(
-                repo="polylogue",
-                commit="def5678",
-                authored_at=when,
-                subject="fix: git only",
-            ),
-        ],
-
-        focus_spans=[
-            SimpleNamespace(project="sinity-lynchpin", start=when, duration_s=60),
-            SimpleNamespace(project="sinnix", start=when, duration_s=60),
-        ],
-    )
-
-    summary = summarize_work_correlations(rows)
-
-    assert summary.row_count == 3
-    assert summary.cross_source_row_count == 1
-    assert summary.projects == ("polylogue", "sinity-lynchpin", "sinnix")
-    assert summary.source_pair_counts["activitywatch+git"] == 1
-    assert summary.git_without_focus == 1
-    assert summary.focus_without_git == 1
-
-    rendered = render_work_correlation_summary(summary)
-    assert "Source counts: activitywatch=2, git=2" in rendered
-    assert "Source pair counts: activitywatch+git=1" in rendered
-
-
-def test_strongest_work_correlations_orders_richest_rows() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    rows = correlate_work_days(
-        git_facts=[
-            SimpleNamespace(repo="polylogue", commit="abc", authored_at=when, subject="fix: one"),
-            SimpleNamespace(repo="sinity-lynchpin", commit="def", authored_at=when, subject="fix: two"),
-        ],
-
-        focus_spans=[SimpleNamespace(project="sinity-lynchpin", start=when, duration_s=60)],
-    )
-
-    ordered = strongest_work_correlations(rows)
-
-    assert ordered[0].project == "sinity-lynchpin"
-    assert ordered[0].source_count == 2
-
-
-def test_correlate_work_days_accepts_github_context_dicts() -> None:
-    when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    rows = correlate_work_days(
-        git_facts=[
-            SimpleNamespace(
-                repo="polylogue",
-                commit="abc1234",
-                authored_at=when,
-                subject="fix: stabilize daemon (#843)",
-            )
-        ],
-        github_items=[
-            {
-                "repo": "polylogue",
-                "slug": "Sinity/polylogue",
-                "kind": "pr",
-                "number": 843,
-                "status": "ok",
-                "title": "fix: stabilize daemon",
-                "state": "closed",
-                "author": "Sinity",
-                "url": "https://github.com/Sinity/polylogue/pull/843",
-                "merged_at": when.isoformat(),
-                "body": "Merged implementation.",
-                "labels": ["bug"],
-                "comments": [
-                    {
-                        "author": {"login": "Sinity"},
-                        "body": "implemented and merged",
-                        "createdAt": when.isoformat(),
-                        "url": None,
-                    }
-                ],
-            }
-        ],
-    )
-
-    assert rows[0].sources == ("git", "github")
-    assert rows[0].github_refs == ("pr#843",)
-    assert rows[0].github_lifecycles["pr_closed"] == 1
-
-
 def test_work_day_correlations_distinguish_local_refs_from_fetched_github_items() -> None:
     when = datetime(2026, 5, 5, 12, tzinfo=UTC)
-    from lynchpin.core.evidence_graph import EvidenceGraph, EvidenceNode
 
     graph = EvidenceGraph(
         start=when.date(),

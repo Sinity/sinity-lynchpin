@@ -11,23 +11,10 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Iterable, Sequence
+from datetime import date
+from typing import Sequence
 
-from ..core.parse import parse_datetime
-from ..core.project_mentions import projects_mentioned_in_text
-from ..core.primitives import logical_date
 from ..core.projects import canonical_project_name
-from ..sources.github import (
-    GitHubActor,
-    GitHubComment,
-    GitHubItem,
-    GitHubItemKind,
-    GitHubItemState,
-    GitHubLabel,
-    classify_lifecycle,
-    extract_commit_refs,
-)
 
 
 @dataclass
@@ -148,99 +135,6 @@ class _RelationSupport:
     # composite edge key (source_id->target_id:relation) so analysis_claim
     # rows can reference real edges instead of dimension labels.
     edge_id: str = ""
-
-
-def correlate_work_days(
-    *,
-    git_facts: Sequence[object] = (),
-    github_items: Sequence[GitHubItem | dict[str, object]] = (),
-    raw_log_entries: Sequence[object] = (),
-    focus_spans: Sequence[object] = (),
-    shell_sessions: Sequence[object] = (),
-) -> tuple[CorrelatedWorkDay, ...]:
-    """Correlate heterogeneous work evidence by normalized project and date."""
-    rows: dict[tuple[date, str], _MutableCorrelatedWorkDay] = {}
-    normalized_github_items = tuple(_github_item_from_context(item) for item in github_items)
-    github_by_ref = _github_index(normalized_github_items)
-
-    def row(day: date, project: str) -> _MutableCorrelatedWorkDay:
-        key = (day, project)
-        if key not in rows:
-            rows[key] = _MutableCorrelatedWorkDay(date=day, project=project)
-        return rows[key]
-
-    for fact in git_facts:
-        project = _normalize_project(getattr(fact, "repo", None))
-        authored_at = getattr(fact, "authored_at", None)
-        if project is None or authored_at is None:
-            continue
-        bucket = row(logical_date(authored_at), project)
-        bucket.sources.add("git")
-        bucket.commit_shas.add(str(getattr(fact, "commit", "")))
-        subject = str(getattr(fact, "subject", "") or "")
-        if subject:
-            bucket.commit_subjects.append(subject)
-        refs = extract_commit_refs(subject)
-        for kind, numbers in refs.items():
-            singular = kind[:-1] if kind.endswith("s") else kind
-            for number in numbers:
-                ref = f"{singular}#{number}"
-                bucket.github_refs.add(ref)
-                item = github_by_ref.get((project, singular, number)) or github_by_ref.get((project, "any", number))
-                if item is not None:
-                    bucket.github_lifecycle_refs[classify_lifecycle(item).lifecycle].add(ref)
-                    bucket.sources.add("github")
-
-    for item in normalized_github_items:
-        project = _normalize_project(item.repo or (item.slug.rsplit("/", 1)[-1] if item.slug else None))
-        day = _github_item_date(item)
-        if project is None or day is None:
-            continue
-        bucket = row(day, project)
-        bucket.sources.add("github")
-        ref = f"{item.kind}#{item.number}"
-        bucket.github_refs.add(ref)
-        bucket.github_lifecycle_refs[classify_lifecycle(item).lifecycle].add(ref)
-
-    for entry in raw_log_entries:
-        timestamp = getattr(entry, "timestamp", None)
-        if timestamp is None:
-            continue
-        for project in _projects_from_text(str(getattr(entry, "text", "") or "")):
-            bucket = row(logical_date(timestamp), project)
-            bucket.sources.add("raw_log")
-            source_path = getattr(entry, "source_path", "")
-            line_no = getattr(entry, "line_no", "")
-            bucket.raw_log_refs.add(f"{source_path}:{line_no}" if source_path and line_no else timestamp.isoformat())
-
-    for span in focus_spans:
-        project = _normalize_project(getattr(span, "project", None))
-        start = getattr(span, "start", None)
-        span_date = getattr(span, "date", None)
-        if project is None or (start is None and span_date is None):
-            continue
-        day = logical_date(start) if isinstance(start, datetime) else span_date if isinstance(span_date, date) else None
-        if day is None:
-            continue
-        bucket = row(day, project)
-        bucket.sources.add("activitywatch")
-        duration_s = float(getattr(span, "duration_s", 0.0) or 0.0)
-        if isinstance(start, datetime):
-            bucket.add_focus_span(duration_s)
-        else:
-            bucket.add_focus_rollup(duration_s)
-
-    for session in shell_sessions:
-        project = _normalize_project(getattr(session, "project", None))
-        start = getattr(session, "start", None)
-        if project is None or start is None:
-            continue
-        bucket = row(logical_date(start), project)
-        bucket.sources.add("terminal")
-        bucket.shell_minutes += float(getattr(session, "duration_s", 0.0) or 0.0) / 60.0
-        bucket.shell_command_count += int(getattr(session, "command_count", 0) or 0)
-
-    return tuple(_freeze(row) for row in sorted(rows.values(), key=lambda item: (item.date, item.project)))
 
 
 def summarize_work_correlations(rows: Sequence[CorrelatedWorkDay]) -> WorkCorrelationSummary:
@@ -702,83 +596,6 @@ def _markdown_cell(value: object) -> str:
     return str(value).replace("\n", " ").replace("|", "\\|")
 
 
-def _github_index(items: Iterable[GitHubItem]) -> dict[tuple[str, str, int], GitHubItem]:
-    index: dict[tuple[str, str, int], GitHubItem] = {}
-    for item in items:
-        project = _normalize_project(item.repo or (item.slug.rsplit("/", 1)[-1] if item.slug else None))
-        if project is None:
-            continue
-        index[(project, item.kind, item.number)] = item
-        index[(project, "any", item.number)] = item
-    return index
-
-
-def _github_item_date(item: GitHubItem) -> date | None:
-    for value in (item.closed_at, item.merged_at, item.updated_at, item.created_at):
-        if value is not None:
-            return logical_date(value)
-    return None
-
-
-def _github_item_from_context(item: object) -> GitHubItem:
-    if isinstance(item, GitHubItem):
-        return item
-    if not isinstance(item, dict):
-        return GitHubItem(
-            repo="",
-            slug="",
-            kind="issue",
-            number=0,
-            title="",
-            state="open",
-            url=None,
-            author=GitHubActor(None),
-            labels=(),
-            body="",
-            comments=(),
-            created_at=None,
-            updated_at=None,
-            closed_at=None,
-        )
-
-    comments = []
-    for raw_comment in item.get("comments") or []:
-        if not isinstance(raw_comment, dict):
-            continue
-        raw_author = raw_comment.get("author") or {}
-        comments.append(GitHubComment(
-            author=GitHubActor(raw_author.get("login") if isinstance(raw_author, dict) else None),
-            body=str(raw_comment.get("body") or ""),
-            created_at=parse_datetime(raw_comment.get("createdAt")),
-            url=str(raw_comment.get("url")) if raw_comment.get("url") else None,
-        ))
-
-    labels = tuple(GitHubLabel(str(label)) for label in item.get("labels") or [] if label)
-    kind: GitHubItemKind = "pr" if item.get("kind") == "pr" else "issue"
-    state: GitHubItemState = "closed" if item.get("state") == "closed" else "open"
-    return GitHubItem(
-        repo=str(item.get("repo") or ""),
-        slug=str(item.get("slug") or ""),
-        kind=kind,
-        number=int(item.get("number") or 0),
-        title=str(item.get("title") or ""),
-        state=state,
-        url=item.get("url"),
-        author=GitHubActor(str(item.get("author") or "") or None),
-        labels=labels,
-        body=str(item.get("body") or ""),
-        comments=tuple(comments),
-        created_at=parse_datetime(item.get("created_at") or item.get("createdAt")),
-        updated_at=parse_datetime(item.get("updated_at") or item.get("updatedAt")),
-        closed_at=parse_datetime(item.get("closed_at") or item.get("closedAt")),
-        merged_at=parse_datetime(item.get("merged_at") or item.get("mergedAt")),
-    )
-
-
-def _projects_from_text(text: str) -> tuple[str, ...]:
-    return projects_mentioned_in_text(text)
-
-
 def _format_counts(counts: dict[str, int]) -> str:
     if not counts:
         return "(none)"
@@ -793,7 +610,6 @@ __all__ = [
     "CorrelatedWorkDay",
     "WorkEvidenceClaim",
     "WorkCorrelationSummary",
-    "correlate_work_days",
     "dataset_correlations",
     "render_work_correlation_summary",
     "render_dataset_correlations",
