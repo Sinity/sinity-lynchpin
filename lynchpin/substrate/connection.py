@@ -1097,6 +1097,15 @@ def _base_table_names(conn: "duckdb.DuckDBPyConnection", catalog: str | None = N
     return {str(row[0]) for row in rows}
 
 
+# Version 53 also exists with these historical projections. They have no
+# current writer, but older rows can contain otherwise unavailable evidence.
+_RETIRED_V53_TABLES = frozenset({
+    "work_observation", "work_observation_stage", "work_observation_test_result",
+    "work_observation_receipt_ref", "machine_experiment_run", "sinnix_generation",
+    "borg_drill_run", "pr_review_row", "code_snapshot_run", "code_snapshot_slice",
+})
+
+
 def _logical_index_rebuild_seed(source: Path, candidate: Path, refresh_id: str) -> int:
     """Copy verified logical rows into fresh schema and index structures.
 
@@ -1127,9 +1136,10 @@ def _logical_index_rebuild_seed(source: Path, candidate: Path, refresh_id: str) 
 
         source_tables = _base_table_names(conn, "source")
         candidate_tables = _base_table_names(conn)
-        if source_tables != candidate_tables:
+        retained = (source_tables - candidate_tables) & _RETIRED_V53_TABLES
+        if source_tables - retained != candidate_tables:
             missing = ", ".join(sorted(candidate_tables - source_tables))
-            unexpected = ", ".join(sorted(source_tables - candidate_tables))
+            unexpected = ", ".join(sorted(source_tables - candidate_tables - retained))
             details = "; ".join(
                 item
                 for item in (
@@ -1149,6 +1159,9 @@ def _logical_index_rebuild_seed(source: Path, candidate: Path, refresh_id: str) 
                 continue
             quoted = _quote_identifier(table)
             source_relation = f'"source"."main".{quoted}'
+            if table in retained:
+                # Carry only column types and values, never legacy indexes.
+                conn.execute(f"CREATE TABLE {quoted} AS SELECT * FROM {source_relation} LIMIT 0")
             source_count = conn.execute(
                 f"SELECT count(*) FROM {source_relation}"
             ).fetchone()[0]

@@ -395,8 +395,9 @@ def _base_table_counts(path: Path) -> dict[str, int]:
         }
 
 
+@pytest.mark.parametrize("legacy", [False, True])
 def test_logical_index_rebuild_seed_preserves_verified_rows(
-    isolated_substrate: Path,
+    isolated_substrate: Path, legacy: bool,
 ) -> None:
     from lynchpin.substrate.connection import SUBSTRATE_VERSION
 
@@ -405,6 +406,10 @@ def test_logical_index_rebuild_seed_preserves_verified_rows(
         conn.execute(
             "INSERT INTO activity_content_day (date, refresh_id) VALUES ('2026-08-21', 'prior')"
         )
+        if legacy:
+            assert SUBSTRATE_VERSION == 53
+            conn.execute("CREATE TABLE work_observation (source_id VARCHAR, command VARCHAR[], memory_usage_max_mb DOUBLE)")
+            conn.execute("INSERT INTO work_observation VALUES ('job', ['build'], 123.5)")
     update_read_snapshot()
     expected_counts = _base_table_counts(isolated_substrate)
 
@@ -458,6 +463,8 @@ def test_logical_index_rebuild_seed_preserves_verified_rows(
 
     assert generation_refresh_id(isolated_substrate) == "current"
     with duckdb.connect(str(isolated_substrate), read_only=True) as conn:
+        if legacy:
+            assert conn.execute("SELECT * FROM work_observation").fetchall() == [("job", ["build"], 123.5)]
         attempt = json.loads(
             conn.execute(
                 """
@@ -479,6 +486,17 @@ def test_logical_index_rebuild_seed_preserves_verified_rows(
     # The fixture has no serving manifest, so publication cannot retain a
     # complete rollback triple.
     assert not list(isolated_substrate.parent.glob("substrate.duckdb.previous-*"))
+
+
+def test_logical_index_rebuild_rejects_unrecognized_tables(isolated_substrate: Path) -> None:
+    from lynchpin.substrate.connection import CandidateGenerationRejected
+
+    _record_verified_generation(isolated_substrate, "prior")
+    with duckdb.connect(str(isolated_substrate)) as conn:
+        conn.execute("CREATE TABLE unexpected (id INTEGER)")
+    with pytest.raises(CandidateGenerationRejected, match="unexpected source tables: unexpected"):
+        with candidate_generation(rebuild_indexes=True):
+            pytest.fail("unexpected table admitted")
 
 
 def test_candidate_generation_recovers_from_archived_verified_source(

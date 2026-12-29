@@ -93,8 +93,10 @@ rather than joining arbitrary generations of tables. Substrate schema changes
 may rebuild the database because source inputs and materialized products remain
 the durable authorities. New databases omit the retired code snapshot,
 PR topology, work observation, experiment, activation and drill tables.
-Existing databases need no rebuild and retain any historical rows until a
-full schema replacement.
+Existing databases retain their historical rows. A logical index rebuild
+copies the ten retired version 53 tables when present, preserving column types
+and rows without recreating their indexes. Any other unexpected table or
+missing active table still stops recovery.
 
 The serving database also carries a `publication_id`, distinct from the logical
 promotion `refresh_id`. Every candidate publication changes this ID even when

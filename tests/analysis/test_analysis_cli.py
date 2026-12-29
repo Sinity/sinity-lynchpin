@@ -160,6 +160,27 @@ def test_run_dag_explanation_names_default_artifact(capsys, monkeypatch, tmp_pat
     assert "default artifact mapping" not in out
 
 
+def test_run_dag_incremental_skips_current_steps(monkeypatch, tmp_path):
+    from lynchpin.substrate.source_status import MACHINE_SOURCE_IDS
+
+    dag = DAG("machine-analysis-materialization", handlers=_TestHandlers({"test:repair": lambda: pytest.fail("ran repair")}))
+    dag.add(Step("machine_analysis_substrate_promote", "test:repair"))
+    checked = set()
+
+    def current(source, **kwargs):
+        checked.add(source)
+        return {"source": source, "state": "present", "status": "ok", "age_seconds": 1}
+
+    monkeypatch.setattr("lynchpin.analysis.core.materialization_intelligence._substrate_source_status", current)
+    monkeypatch.setattr("lynchpin.analysis.cli.resolve_analysis_path", lambda name: str(tmp_path / name))
+    assert _run_dag(dag, dry_run=False, up_to=None, incremental=True) == 0
+    assert checked == MACHINE_SOURCE_IDS
+    report = json.loads((tmp_path / "machine_analysis_materialization_report.json").read_text())
+    assert report["materialization_plan"][0]["action"] == "skip"
+    assert report["steps"][0]["status"] == "skipped"
+    assert report["steps"][0]["degraded_reasons"] == []
+
+
 def test_run_dag_explain_execution_skips_inspect_only_steps(capsys, monkeypatch, tmp_path):
     ran: list[str] = []
     dag = DAG("analysis-materialization", handlers=_TestHandlers({"test:snapshot": lambda: ran.append("snapshot"), "test:git": lambda: ran.append("git")}))
