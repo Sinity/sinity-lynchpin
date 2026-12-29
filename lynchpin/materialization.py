@@ -988,10 +988,9 @@ def request_convergence() -> dict[str, Any]:
     from .substrate.connection import latest_refresh_attempt
 
     require_product_writes("converge")
-    try:
-        last = latest_refresh_attempt()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return {"requested": False, "reason": f"cannot verify last refresh ({type(exc).__name__})"}
+    last = latest_refresh_attempt()
+    if last and last["status"] == "unavailable":
+        return {"requested": False, "reason": last["reason"]}
     if last:
         retry = datetime.fromisoformat(last["recorded_at"]) + BACKGROUND_REFRESH_INTERVAL
         if datetime.now(timezone.utc) <= retry:

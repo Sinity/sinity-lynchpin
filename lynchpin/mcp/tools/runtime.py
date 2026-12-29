@@ -14,7 +14,6 @@ from lynchpin.substrate.snapshots import latest_materialized_snapshot, latest_pr
 from lynchpin.mcp.tools._utils import registered_tool_names
 from lynchpin.ingest.materialization_status import (
     materialization_health,
-    nightly_materialization_status,
 )
 
 
@@ -35,7 +34,7 @@ def _git_value(repo: Path, *args: str) -> str | None:
 def mcp_runtime_status() -> dict[str, Any]:
     """Report the MCP server code path, repo revision, and latest materialized substrate ID."""
     from lynchpin.materialization import substrate_materialization_snapshot
-    from lynchpin.substrate.connection import serving_generation, substrate_path
+    from lynchpin.substrate.connection import latest_refresh_attempt, serving_generation, substrate_path
 
     package_root = Path(__file__).resolve().parents[2]
     repo_root_raw = os.environ.get("LYNCHPIN_REPO_ROOT")
@@ -45,7 +44,7 @@ def mcp_runtime_status() -> dict[str, Any]:
     git_branch = _git_value(repo_root, "branch", "--show-current") if repo_root else None
     git_status = _git_value(repo_root, "status", "--short") if repo_root else None
 
-    nightly = nightly_materialization_status()
+    last_run = latest_refresh_attempt()
     try:
         with serving_generation() as generation:
             conn = generation.connection
@@ -66,7 +65,7 @@ def mcp_runtime_status() -> dict[str, Any]:
                     recorded_at=latest[1],
                     available_status=attempt[2] if attempt else None,
                     available_reason=attempt[3] if attempt else None,
-                    nightly=nightly,
+                    last_run=last_run,
                 ))
                 materialization["coverage"]["interpretation"] = materialization["reason"]
                 try:
@@ -110,7 +109,7 @@ def mcp_runtime_status() -> dict[str, Any]:
         "mcp": {
             "registered_tool_count": len(live_tools),
         },
-        "nightly": nightly,
+        "last_run": last_run,
         "substrate": {
             "path": str(substrate_path()),
             "latest_materialized_refresh_id": latest_materialized,

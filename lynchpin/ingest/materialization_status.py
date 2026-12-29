@@ -6,9 +6,6 @@ the substrate layer, which core is not permitted to do per the layering rules.
 
 from __future__ import annotations
 
-import json
-import re
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -55,13 +52,17 @@ def _substrate_product_status() -> dict[str, Any]:
         canonical = duck_dir / "substrate.duckdb"
         snapshot = canonical.with_suffix(".read-snapshot.duckdb")
 
-    latest_materialized_refresh_id, latest_recorded_at, read_error = _latest_materialized_snapshot(canonical)
-    (
-        latest_available_refresh_id,
-        latest_available_recorded_at,
-        latest_available_status,
-        latest_available_reason,
-    ) = _latest_available_snapshot(canonical)
+    from lynchpin.substrate.connection import connect
+    from lynchpin.substrate.snapshots import latest_materialized_snapshot, latest_promotion_snapshot
+
+    latest = attempt = read_error = None
+    if canonical.exists():
+        try:
+            with connect(canonical, read_only=True) as conn:
+                latest = latest_materialized_snapshot(conn, caller="compact_materialization_status")
+                attempt = latest_promotion_snapshot(conn, caller="compact_materialization_status")
+        except Exception as exc:
+            read_error = f"{type(exc).__name__}: {exc}"
     return {
         "canonical_path": str(canonical),
         "canonical_present": canonical.exists(),
@@ -69,12 +70,12 @@ def _substrate_product_status() -> dict[str, Any]:
         "snapshot_path": str(snapshot),
         "snapshot_present": snapshot.exists(),
         "snapshot_modified_at_utc": _mtime(snapshot),
-        "latest_materialized_refresh_id": latest_materialized_refresh_id,
-        "latest_recorded_at": latest_recorded_at,
-        "latest_available_refresh_id": latest_available_refresh_id,
-        "latest_available_recorded_at": latest_available_recorded_at,
-        "latest_available_status": latest_available_status,
-        "latest_available_reason": latest_available_reason,
+        "latest_materialized_refresh_id": latest[0] if latest else None,
+        "latest_recorded_at": str(latest[1]) if latest and latest[1] is not None else None,
+        "latest_available_refresh_id": attempt[0] if attempt else None,
+        "latest_available_recorded_at": str(attempt[1]) if attempt and attempt[1] is not None else None,
+        "latest_available_status": attempt[2] if attempt else None,
+        "latest_available_reason": attempt[3] if attempt else None,
         "status_error": read_error,
     }
 
@@ -84,14 +85,16 @@ def _compact_materialization_snapshot(status: dict[str, Any]) -> dict[str, Any]:
     snapshot_id = status.get("latest_materialized_refresh_id")
     available_id = status.get("latest_available_refresh_id")
     ready = bool(product_present and snapshot_id)
-    nightly = nightly_materialization_status()
+    from lynchpin.substrate.connection import latest_refresh_attempt
+
+    last_run = latest_refresh_attempt()
     health = {}
     if ready:
         health = materialization_health(
             recorded_at=status.get("latest_recorded_at"),
             available_status=status.get("latest_available_status"),
             available_reason=status.get("latest_available_reason"),
-            nightly=nightly,
+            last_run=last_run,
         )
         reason = health["reason"]
         materialization_status = health["status"]
@@ -115,7 +118,7 @@ def _compact_materialization_snapshot(status: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": materialization_status,
         **health,
-        "nightly": nightly,
+        "last_run": last_run,
         "primary_product": "evidence_graph_substrate",
         "reason": reason,
         "latest_materialized_refresh_id": snapshot_id,
@@ -138,62 +141,9 @@ def _compact_materialization_snapshot(status: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def nightly_materialization_status() -> dict[str, Any]:
-    """Read the existing systemd schedule and bounded completion journal."""
-    service = "lynchpin-materialize.service"
-    timer = "lynchpin-materialize.timer"
-    fields = "Id,LoadState,ActiveState,SubState,Result,ExecMainStatus,NextElapseUSecRealtime,LastTriggerUSec"
-    try:
-        shown = subprocess.run(
-            ["systemctl", "show", service, timer, f"--property={fields}"],
-            check=True, capture_output=True, text=True, timeout=5,
-        )
-        units = {}
-        for block in shown.stdout.strip().split("\n\n"):
-            values = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-            if values.get("Id"):
-                units[values["Id"]] = values
-        if units.get(timer, {}).get("LoadState") != "loaded":
-            return {"state": "unavailable", "reason": "nightly systemd timer is not installed"}
-        payload: dict[str, Any] = {
-            "state": units.get(service, {}).get("ActiveState"),
-            "service": units.get(service, {}),
-            "timer": units.get(timer, {}),
-            "latest_completed_run": None,
-            "latest_failed_run": None,
-        }
-        journal = subprocess.run(
-            ["journalctl", "-u", service, "--no-pager", "-o", "json", "-n", "20",
-             "--grep=job [0-9]+ lynchpin:converge (failed|succeeded)"],
-            check=True, capture_output=True, text=True, timeout=5,
-        )
-        runs = []
-        for line in journal.stdout.splitlines():
-            try:
-                row = json.loads(line)
-                match = re.match(r"job (\d+) lynchpin:converge (failed|succeeded)(?: exit (\d+))?(?: |$)", row.get("MESSAGE", ""))
-                if match is None:
-                    continue
-                runs.append({
-                    "job_id": int(match[1]), "status": match[2],
-                    "exit_code": int(match[3]) if match[3] else 0 if match[2] == "succeeded" else None,
-                    "finished_at": datetime.fromtimestamp(
-                        int(row["__REALTIME_TIMESTAMP"]) / 1_000_000, tz=timezone.utc,
-                    ).isoformat(),
-                })
-            except (ValueError, KeyError, TypeError):
-                continue
-        runs.sort(key=lambda run: run["finished_at"], reverse=True)
-        payload["latest_completed_run"] = runs[0] if runs else None
-        payload["latest_failed_run"] = next((run for run in runs if run["status"] == "failed"), None)
-        return payload
-    except (OSError, subprocess.SubprocessError) as exc:
-        return {"state": "unavailable", "reason": f"nightly status unavailable: {type(exc).__name__}"}
-
-
 def materialization_health(
     *, recorded_at: Any, available_status: str | None, available_reason: str | None,
-    nightly: dict[str, Any], now: datetime | None = None,
+    last_run: dict[str, Any] | None, now: datetime | None = None,
 ) -> dict[str, Any]:
     """Keep successful publication, current freshness, and job outcome distinct."""
     observed_at = now or datetime.now(timezone.utc)
@@ -209,7 +159,7 @@ def materialization_health(
     state = "ready"
     if freshness == "stale":
         state = "degraded"
-        reasons.append(f"serving promotion is {age_hours:.1f} hours old; nightly freshness is stale")
+        reasons.append(f"serving promotion is {age_hours:.1f} hours old; serving freshness is stale")
     elif freshness == "unknown":
         state = "degraded"
         reasons.append("serving promotion time is unknown")
@@ -218,61 +168,18 @@ def materialization_health(
         reasons.append(f"latest promotion status is {available_status}")
         if available_reason:
             reasons.append(available_reason)
-    completed = nightly.get("latest_completed_run")
-    if isinstance(completed, dict) and completed.get("status") == "failed":
-        try:
-            failed_at = datetime.fromisoformat(completed["finished_at"])
-        except (KeyError, TypeError, ValueError):
-            failed_at = None
-        if recorded is None or (failed_at is not None and failed_at > recorded):
+    if last_run and last_run["status"] in {"failed", "cancelled", "interrupted"}:
+        failed_at = datetime.fromisoformat(last_run["recorded_at"])
+        if recorded is None or failed_at > recorded:
             state = "failed"
-            reasons.append(f"nightly job {completed.get('job_id')} failed after the serving promotion")
+            reasons.append(f"candidate {last_run['attempt']} {last_run['status']} after the serving promotion")
     return {
         "status": state,
         "reason": "; ".join(reasons) if reasons else "substrate has a recent successful promotion",
         "serving_freshness": freshness,
         "serving_age_hours": round(age_hours, 2) if age_hours is not None else None,
-        "nightly_max_age_hours": 48,
+        "serving_max_age_hours": 48,
     }
-
-
-def _latest_materialized_snapshot(canonical: Path) -> tuple[str | None, str | None, str | None]:
-    if not canonical.exists():
-        return None, None, None
-    try:
-        from lynchpin.substrate.connection import connect
-        from lynchpin.substrate.snapshots import latest_materialized_snapshot
-
-        with connect(canonical, read_only=True) as conn:
-            row = latest_materialized_snapshot(conn, caller="compact_materialization_status")
-    except Exception as exc:  # noqa: BLE001 - status should report substrate read failures.
-        return None, None, f"{type(exc).__name__}: {exc}"
-    if row is None:
-        return None, None, None
-    refresh_id, recorded_at = row
-    return str(refresh_id), str(recorded_at) if recorded_at is not None else None, None
-
-
-def _latest_available_snapshot(canonical: Path) -> tuple[str | None, str | None, str | None, str | None]:
-    if not canonical.exists():
-        return None, None, None, None
-    try:
-        from lynchpin.substrate.connection import connect
-        from lynchpin.substrate.snapshots import latest_promotion_snapshot
-
-        with connect(canonical, read_only=True) as conn:
-            row = latest_promotion_snapshot(conn, caller="compact_materialization_status")
-    except Exception:
-        return None, None, None, None
-    if row is None:
-        return None, None, None, None
-    refresh_id, recorded_at, status, reason = row
-    return (
-        str(refresh_id),
-        str(recorded_at) if recorded_at is not None else None,
-        str(status),
-        str(reason) if reason is not None else None,
-    )
 
 
 def _machine_pressure_snapshot() -> dict[str, Any]:

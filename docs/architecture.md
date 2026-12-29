@@ -267,10 +267,10 @@ reservation: execution rechecks the graph domain under its candidate. A missing
 compatible baseline is an explicit preview failure.
 An explicit all-products source plan is available through `python -m lynchpin.cli.materialize --all --plan-json`.
 The live machine telemetry SQLite database serves machine reads and graph
-promotion; nightly maintenance checks that source without rebuilding the large
+promotion; incremental maintenance checks that source without rebuilding the large
 NDJSON offline copy. `python -m lynchpin.ingest.machine_materialize` can refresh
 that copy explicitly.
-The nightly `lynchpin converge` operation uses the same candidate-based
+The on-demand `converge` operation uses the same candidate-based
 incremental route as `promote_incremental`. It clones the previous serving
 generation, refreshes selected source tails, and promotes the typed source facts
 under the graph's refresh identity before atomic publication. A typed promotion
@@ -282,7 +282,7 @@ Explicit plans read their selected upstream products during temporal and
 ActivityContent computation, rather than starting recursive refreshes. Temporal
 ActivityWatch freshness follows the selected derived partitions and graph
 manifest; live database appends become relevant after graph publication. The
-nightly source window ends at the current logical day boundary. ActivityContent
+incremental source window ends at the current logical day boundary. ActivityContent
 keeps title-use fact replacements in one SQLite transaction and can migrate a
 damaged compatibility export from its retained facts.
 Explicit recovery uses `repair_activitywatch_index` for the owner-database day
@@ -304,14 +304,15 @@ count. Optional source errors remain visible and degrade the snapshot; required
 source and graph errors still reject publication.
 The incremental graph tail starts no later than the last compatible published
 graph coverage end, even when source checkpoints advanced during a failed
-publication. Its nightly window is capped at the current logical day boundary.
+publication. Its incremental window is capped at the current logical day boundary.
 Each incremental candidate has a distinct graph refresh identity, including
 repeated runs over the same date window, so its predecessor remains eligible.
 A source success does not by itself establish a published graph generation.
 Runtime and compact status report the recorded promotion time and freshness
-alongside the refresh ID. They expose the existing systemd timer's next trigger
-and bounded journal evidence for the latest completion and failure; an old
-serving promotion or a newer failed nightly run cannot report healthy readiness.
+alongside the refresh ID. Both use the same publication and candidate
+receipts as automatic refresh requests. A failed, interrupted or cancelled
+candidate after promotion appears in `last_run`. Serving freshness degrades
+after 48 hours. The browser capture timer says nothing about publication.
 For a dated source with a proven historical product more than 31 days behind,
 each maintenance pass processes one bounded window. A manifest with an
 unfinished window stays eligible on the next pass even if its input fingerprint

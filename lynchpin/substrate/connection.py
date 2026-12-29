@@ -392,10 +392,16 @@ def _candidate_receipts(canonical: Path) -> list[Path]:
 
 
 def latest_refresh_attempt() -> dict[str, Any] | None:
-    """Compare the serving publication with the newest abandoned candidate."""
+    """Report the latest attempt, distinguishing no history from unreadable history."""
+    try:
+        return _refresh_attempt(substrate_path())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return {"status": "unavailable", "reason": f"cannot verify last refresh ({type(exc).__name__})"}
+
+
+def _refresh_attempt(canonical: Path) -> dict[str, Any] | None:
     from .status_manifest import load_current_substrate_status_manifest
 
-    canonical = substrate_path()
     manifest = load_current_substrate_status_manifest(canonical)
     published = None
     if manifest and manifest.get("publication_at"):
