@@ -140,31 +140,6 @@ def latest_receipts(
     return result
 
 
-def record_dependency(
-    receipt_id: str,
-    *,
-    target: str,
-    depends_on: str,
-    reason: str,
-    path: Path | None = None,
-) -> None:
-    with connect_ledger(path) as conn:
-        conn.execute(
-            """
-            INSERT INTO freshness_dependency
-            (receipt_id, target, depends_on, reason, created_at_utc)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            [
-                receipt_id,
-                target,
-                depends_on,
-                reason,
-                datetime.now(timezone.utc).isoformat(),
-            ],
-        )
-
-
 def freshness_dependencies(
     *,
     target: str | None = None,
@@ -183,6 +158,9 @@ def freshness_dependencies(
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
     params.append(limit)
     with connect_ledger(path) as conn:
+        # Only historical ledgers have edges. No current producer records them.
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='freshness_dependency'").fetchone():
+            return []
         rows = conn.execute(
             f"""
             SELECT receipt_id, target, depends_on, reason, created_at_utc
@@ -228,19 +206,7 @@ def _apply_schema(conn: sqlite3.Connection) -> None:
         )
         """
     )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS freshness_dependency (
-            receipt_id      TEXT NOT NULL,
-            target          TEXT NOT NULL,
-            depends_on      TEXT NOT NULL,
-            reason          TEXT NOT NULL,
-            created_at_utc  TEXT NOT NULL
-        )
-        """
-    )
     conn.execute("CREATE INDEX IF NOT EXISTS freshness_decision_target ON freshness_decision(target)")
-    conn.execute("CREATE INDEX IF NOT EXISTS freshness_dependency_target ON freshness_dependency(target)")
 
 
 def _json_dumps(value: dict[str, Any]) -> str:
@@ -263,6 +229,5 @@ __all__ = [
     "freshness_explain_target",
     "freshness_ledger_path",
     "latest_receipts",
-    "record_dependency",
     "record_receipt",
 ]

@@ -6,7 +6,7 @@ from lynchpin.core.freshness import (
     FreshnessReceipt,
     freshness_explain_target,
     latest_receipts,
-    record_dependency,
+    connect_ledger,
     record_receipt,
 )
 from lynchpin.ingest.materialization_status import (
@@ -59,15 +59,13 @@ def test_explain_target_reports_receipts_and_dependencies_without_queue_status(t
         created_at_utc="2026-06-05T00:00:00+00:00",
     )
     record_receipt(receipt, path=ledger)
-    record_dependency(
-        receipt.receipt_id,
-        target=receipt.target,
-        depends_on="source_contract:webhistory",
-        reason="fixture",
-        path=ledger,
-    )
-
-    explanation = freshness_explain_target("source:webhistory", path=ledger)
+    assert freshness_explain_target(receipt.target, path=ledger)["dependencies"] == []
+    with connect_ledger(ledger) as conn:
+        conn.execute("CREATE TABLE freshness_dependency(receipt_id, target, depends_on, reason, created_at_utc)")
+        conn.execute("INSERT INTO freshness_dependency VALUES (?, ?, ?, ?, ?)", [
+            receipt.receipt_id, receipt.target, "source_contract:webhistory", "fixture", receipt.created_at_utc,
+        ])
+    explanation = freshness_explain_target(receipt.target, path=ledger)
 
     assert explanation["receipts"][0]["receipt_id"] == receipt.receipt_id
     assert "queued_jobs" not in explanation
