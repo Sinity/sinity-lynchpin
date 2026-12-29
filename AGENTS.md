@@ -108,13 +108,12 @@ Key ownership boundaries:
 6. Cross-source joins belong downstream of source-local normalization.
 7. Canonical claims identify artifact/refresh, timeframe, denominator, method,
    and degraded or missing coverage.
-8. MCP personal queries serve retained products and label stale or partial
-   results with their original time. Only `converge` queries may request a
-   background refresh. Check the latest publication and failed candidate
-   receipt first, even after a restart. Wait at least 24 hours after either
-   outcome. A `read` action never requests work. CLI and library reads can
-   refresh inline. No query mutates owner-native inputs or serves stale results
-   as current. Explicit maintenance remains auditable and dry-run by default.
+8. MCP queries only read. Report observation time, retained product times and
+   coverage limitations. When incremental maintenance can help, give the caller
+   `agentctl job start --if-idle lynchpin converge`. Never submit it from a
+   query. Only browser capture is scheduled. CLI and library reads can refresh
+   local products inline. No query mutates owner-native inputs or serves stale
+   results as current. Explicit maintenance is auditable and dry-run by default.
 9. Use typed boundary errors where callers need to distinguish unavailable
    sources, schema mismatch, coverage failure, and materialization failure.
 10. LLM synthesis may explain measured products; it may not redefine them.

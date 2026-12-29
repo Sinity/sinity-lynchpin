@@ -211,34 +211,39 @@ def test_compact_materialization_status_reports_degraded_available_snapshot(
     assert "activity_content coverage gap" in product_status["materialization"]["reason"]
 
 
-def test_materialization_health_exposes_stale_serving_and_newer_failure() -> None:
+def test_materialization_health_exposes_stale_serving() -> None:
     from datetime import datetime, timezone
     from lynchpin.ingest.materialization_status import materialization_health
 
     health = materialization_health(
         recorded_at="2026-06-01T00:00:00+00:00", available_status="ok", available_reason=None,
-        last_run={
-            "attempt": "42", "status": "failed", "recorded_at": "2026-06-05T03:00:00+00:00",
-        },
         now=datetime(2026, 6, 5, 4, tzinfo=timezone.utc),
     )
-    assert health["status"] == "failed"
+    assert health["status"] == "degraded"
     assert health["serving_freshness"] == "stale"
-    assert "42" in health["reason"]
 
 
-def test_materialization_health_does_not_treat_historic_failure_as_current() -> None:
+def test_materialization_health_reports_degraded_promotion() -> None:
     from datetime import datetime, timezone
     from lynchpin.ingest.materialization_status import materialization_health
 
     health = materialization_health(
         recorded_at="2026-06-05T03:00:00+00:00", available_status="degraded",
         available_reason="browser export coverage ends before the requested window",
-        last_run={
-            "attempt": "42", "status": "failed", "recorded_at": "2026-06-04T03:00:00+00:00",
-        },
         now=datetime(2026, 6, 5, 4, tzinfo=timezone.utc),
     )
     assert health["status"] == "degraded"
     assert health["serving_freshness"] == "current"
     assert "browser export coverage" in health["reason"]
+
+
+def test_future_promotion_is_not_current():
+    from datetime import datetime, timezone
+    from lynchpin.ingest.materialization_status import materialization_health
+
+    health = materialization_health(
+        recorded_at="2026-06-06T00:00:00+00:00", available_status="ok", available_reason=None,
+        now=datetime(2026, 6, 5, 4, tzinfo=timezone.utc),
+    )
+    assert health["serving_freshness"] == "unknown"
+    assert health["serving_age_hours"] is None

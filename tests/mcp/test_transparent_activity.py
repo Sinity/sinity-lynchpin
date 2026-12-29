@@ -58,9 +58,6 @@ def test_public_focus_serves_the_previous_cut_until_refresh_succeeds(monkeypatch
     monkeypatch.setattr(materialization, "_READ_CONVERGENCE_CACHE", {})
     monkeypatch.setattr(materialization, "_READ_CONVERGENCE_FLIGHTS", {})
 
-    requests = []
-    monkeypatch.setattr(materialization, "_submit_convergence", lambda: requests.append(1) or {"requested": True})
-
     def query():
         result = lynchpin_personal(action="activity", view="focus", start=str(today), end=str(today))
         assert result["ok"], result
@@ -72,8 +69,8 @@ def test_public_focus_serves_the_previous_cut_until_refresh_succeeds(monkeypatch
     append(start)
     pending = query()
     assert pending["data"] == []
-    assert requests == [1]
-    assert pending["meta"]["convergence"]["requested"]
+    assert pending["meta"]["refresh_command"] == "agentctl job start --if-idle lynchpin converge"
+    assert "convergence" not in pending["meta"]
     assert json.loads(activitywatch_event_index_manifest_path().read_text())["last_date"] != str(today)
     assert refresh().status == "updated"
     assert query()["data"][0]["active_hours"] == 0.5
@@ -101,8 +98,7 @@ def test_public_focus_serves_the_previous_cut_until_refresh_succeeds(monkeypatch
     )
     retained = query()
     assert retained["data"][0]["active_hours"] == 1.0
-    failure = retained["meta"]["convergence"]["last_run"]
-    assert failure["status"] == "failed"
-    assert failure["failed_steps"] == ["materialize:activitywatch_event_index"]
+    assert retained["meta"]["refresh_command"] == "agentctl job start --if-idle lynchpin converge"
+    assert "convergence" not in retained["meta"]
     assert "private diagnostic" not in json.dumps(retained)
     wal_keeper.close()

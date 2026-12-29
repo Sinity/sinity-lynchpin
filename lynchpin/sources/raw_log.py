@@ -109,7 +109,7 @@ def entries_in_range(*, start: date, end: date, path: Optional[Path] = None) -> 
 # minimal-personal-signal ones are seeded here; which other substances
 # someone logs doses for is personal, so that vocabulary is loaded from an
 # optional external override -- see _load_known_substances, same pattern as
-# life_phase.py's KNOWN_EVENTS and substance_kinetics.py's HALF_LIVES_HOURS.
+# life_phase.py's KNOWN_EVENTS.
 _GENERIC_SUBSTANCES = {"caffeine", "coffee", "tea"}
 
 

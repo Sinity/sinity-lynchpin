@@ -49,6 +49,7 @@ def test_public_tool_annotations_follow_registry_effects() -> None:
     tools = app._tool_manager._tools
     for spec in PUBLIC_TOOLS:
         annotations = tools[spec.name].annotations
+        assert annotations.readOnlyHint is (spec.name != "lynchpin_ops")
         assert annotations.readOnlyHint is (spec.effect_mode == "read")
         assert annotations.destructiveHint is (spec.effect_mode == "write")
 

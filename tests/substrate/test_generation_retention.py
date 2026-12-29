@@ -172,3 +172,20 @@ def test_candidate_receipts_are_count_bounded(isolated_substrate: Path) -> None:
     receipts = list(isolated_substrate.parent.glob("candidate-receipt-*.json"))
     assert len(receipts) == connection._CANDIDATE_RECEIPT_LIMIT
     assert not (isolated_substrate.parent / "candidate-receipt-00000000000000000000000000000000.json").exists()
+
+
+def test_future_receipt_does_not_displace_current_diagnostics(isolated_substrate: Path, monkeypatch):
+    import os
+    import time
+
+    monkeypatch.setattr(connection, "_CANDIDATE_RECEIPT_LIMIT", 1)
+    for index in range(2):
+        connection._write_candidate_receipt(
+            isolated_substrate, attempt_id=f"{index:032x}", logical_refresh_id=f"logical-{index}",
+            status="failed", error=RuntimeError("fixture"),
+        )
+        if index == 0:
+            future = time.time() + 86400
+            os.utime(connection._candidate_receipts(isolated_substrate)[0], (future, future))
+    receipt, = connection._candidate_receipts(isolated_substrate)
+    assert receipt.name == f"candidate-receipt-{1:032x}.json"

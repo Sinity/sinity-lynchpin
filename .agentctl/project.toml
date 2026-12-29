@@ -27,6 +27,12 @@ exec = ["pytest", "-q"]
 result = "exit"
 cache = "tree+environment"
 
+[operations.typecheck]
+description = "Check the maintained mypy slice"
+exec = ["just", "typecheck"]
+result = "exit"
+cache = "tree+environment"
+
 [operations.lint]
 description = "Run Lynchpin Ruff checks"
 exec = ["just", "lint"]

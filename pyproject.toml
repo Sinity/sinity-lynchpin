@@ -70,7 +70,6 @@ timeout = 120
 timeout_method = "thread"
 markers = [
     "slow: live or long-running integration coverage",
-    "convergence_request: exercises the AgentCTL converge request with a patched subprocess",
 ]
 filterwarnings = [
     # cachew emits this on import even when orjson is installed; suppress

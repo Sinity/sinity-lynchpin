@@ -13,7 +13,7 @@ Query bounds follow the shared instant policy: naive bounds mean local time,
 while exported epoch timestamps remain UTC.
 
 This module exposes typed iterators for time-aligned analysis. Useful for:
-  - Reverse-engineering Samsung's stress score formula (see analysis.health_modeling)
+  - Reverse-engineering Samsung's stress score formula
   - Cross-correlating with AW activity, substance log, etc.
   - Back-projection of unmeasured signals where one stands in for another
 """

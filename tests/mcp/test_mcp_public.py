@@ -756,6 +756,7 @@ def test_ready_materialization_has_no_caveat(
     result = lynchpin_project(action="repos")
 
     assert result["ok"] is True
+    assert "observed_at" in result["meta"]
     assert "materialization_caveats" not in result["meta"]
 
 
@@ -820,7 +821,6 @@ def test_no_read_action_starts_a_refresh(tmp_path: Path, monkeypatch: pytest.Mon
     from lynchpin.mcp.tools import public
 
     started: list[str] = []
-    monkeypatch.setattr(materialization, "request_convergence", lambda: started.append("converge") or {})
     monkeypatch.setattr(production, "handler_registry", lambda: started.append("materializer") or pytest.fail("writer"))
     materialization._READ_CONVERGENCE_CACHE.clear()
     window = {"start": "2020-01-01", "end": "2020-01-05"}
@@ -850,7 +850,7 @@ def test_no_read_action_starts_a_refresh(tmp_path: Path, monkeypatch: pytest.Mon
                 for view in action.views or (None,):
                     call = {"action": action.name, **({"view": view} if view else {})}
                     getattr(public, tool.name)(**call, **({} if view == "trend" else arguments))
-    assert checked > 20
+    assert checked == sum(len(tool.actions) for tool in PUBLIC_TOOLS if tool.name != "lynchpin_ops") + 1
     assert started == []
     assert {"dsl", "sql", "health"} <= modes.keys()
     assert set(modes.values()) == {"observed"}
@@ -873,12 +873,12 @@ def test_stale_read_carries_the_time_its_data_was_published(tmp_path: Path, monk
     caveat = result["meta"]["materialization_caveats"][0]
     assert caveat["status"] == "coverage_bound"
     assert caveat["source_high_water"]["published_at"] == "2020-02-01T04:00:00"
-    assert "agentctl job start" in caveat["reason"]
+    assert result["meta"]["refresh_command"] == "agentctl job start --if-idle lynchpin converge"
 
 
 @pytest.mark.parametrize(("tool", "action", "product", "mode"), [
     ("lynchpin_personal", "media", "spotify_daily", "observed"),
-    ("lynchpin_evidence", "confidence", "evidence_graph_substrate", "converge"),
+    ("lynchpin_evidence", "confidence", "evidence_graph_substrate", "observed"),
 ])
 def test_data_queries_use_their_declared_refresh_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, action: str, product: str, mode: str

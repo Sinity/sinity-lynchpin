@@ -145,10 +145,11 @@ instead of exposing every internal Python function.
 | `lynchpin_personal` | activity, health, communication, web, media, and reports |
 | `lynchpin_ops` | auditable materialization and cleanup operations, dry-run by default |
 
-Actions marked `read` never request work. Personal `converge` actions can ask
-for background maintenance after serving retained evidence. Automatic requests
-wait at least 24 hours after publication or a failed attempt. Explicit operations
-require an `execute` decision and produce receipts.
+Queries read retained evidence and report observation and product times.
+For stale products that incremental maintenance can advance, the response
+suggests `agentctl job start --if-idle lynchpin converge`. Only browser
+capture is scheduled. Explicit MCP operations require an `execute` decision
+and produce receipts.
 
 ## Quick start
 

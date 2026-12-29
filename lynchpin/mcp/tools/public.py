@@ -53,26 +53,36 @@ def _public_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, A
         arguments.apply_defaults()
         spec = PUBLIC_TOOL_BY_NAME[name]
         action = public_action_spec(name, str(arguments.arguments.get("action")))
-        effect = (action or spec).effect_mode
-        background = name == "lynchpin_personal" and effect == "converge"
-        if effect != "read" and not background:
+        if (action or spec).effect_mode != "read":
             return fn(*args, **kwargs)
 
-        from lynchpin.materialization import observed_product_reads, request_convergence
+        from lynchpin.materialization import observed_product_reads
 
-        with observed_product_reads() as limited:
+        with observed_product_reads() as observations:
             result = fn(*args, **kwargs)
-        if background and any(item.convergeable for item in limited):
-            result.setdefault("meta", {})["convergence"] = request_convergence()
-        return _label_limited_reads(result, limited)
+        return _label_reads(result, observations)
 
     return app.tool(annotations=_tool_annotations(name))(route)
 
 
-def _label_limited_reads(result: dict[str, Any], limited: list[Any]) -> dict[str, Any]:
-    if not limited or not isinstance(result.get("meta"), dict):
+def _label_reads(result: dict[str, Any], observations: list[Any]) -> dict[str, Any]:
+    from lynchpin.materialization import CONVERGE_COMMAND
+
+    meta = result.setdefault("meta", {})
+    # A direct source observation is not the build time of a retained product.
+    meta["observed_at"] = datetime.now(timezone.utc).isoformat()
+    if not observations:
         return result
-    caveats = list(result["meta"].get("materialization_caveats") or ())
+    meta["product_as_of"] = {
+        item.name: item.source_high_water.get("published_at") or item.source_high_water.get("materialized_at")
+        for item in observations
+    }
+    limited = [item for item in observations if item.status != "ready"]
+    if not limited:
+        return result
+    if any(item.convergeable for item in limited):
+        meta["refresh_command"] = CONVERGE_COMMAND
+    caveats = meta.setdefault("materialization_caveats", [])
     known = {(item.get("name"), item.get("reason")) for item in caveats}
     caveats.extend(
         json_safe({
@@ -86,7 +96,7 @@ def _label_limited_reads(result: dict[str, Any], limited: list[Any]) -> dict[str
         for item in limited
         if (item.name, item.reason) not in known
     )
-    return {**result, "meta": {**result["meta"], "materialization_caveats": caveats}}
+    return result
 
 
 def _ok(data: Any, **meta: Any) -> dict[str, Any]:
@@ -862,7 +872,7 @@ def lynchpin_personal(
     offset: int = 0,
     expected_source_revision: str | None = None,
 ) -> dict[str, Any]:
-    """Personal queries serve retained rows with caveats and request stale product refreshes in the background."""
+    """Read retained personal evidence with product times and coverage caveats."""
     if invalid := _mark_route("lynchpin_personal", action):
         return invalid
     if invalid := _require_view("lynchpin_personal", action, view):

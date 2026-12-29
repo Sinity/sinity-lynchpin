@@ -19,7 +19,6 @@ import logging
 import os
 import sqlite3
 import stat
-import subprocess
 from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -172,9 +171,6 @@ MaterializationStatus = Literal[
 MaterializationBudget = Literal["inline", "manual"]
 
 _MATERIALIZATION_RECEIPT_LOCK = Lock()
-# An incremental run can take over an hour. Live sources advance during
-# the run itself, so a newer input alone must not trigger another run.
-BACKGROUND_REFRESH_INTERVAL = timedelta(days=1)
 READ_CONVERGENCE_FRESHNESS_SECONDS = 30.0
 # Incremental maintenance republishes this trailing span of a generation;
 # older history changes only through explicit repair operations.
@@ -183,7 +179,7 @@ READ_CONVERGENCE_OVERLAP_DAYS = 7
 # other product a missing day may also mean that it was never computed.
 OBSERVED_DAY_PRODUCTS = frozenset({"webhistory", "atuin", "irc", "personal_daily_signals"})
 # The one route that advances the published substrate.
-CONVERGE_COMMAND = ("agentctl", "job", "start", "--if-idle", "--json", "lynchpin", "converge")
+CONVERGE_COMMAND = "agentctl job start --if-idle lynchpin converge"
 _READ_CONVERGENCE_LOCK = Lock()
 _READ_CONVERGENCE_FLIGHTS: dict[str, Future["MaterializationResult"]] = {}
 _READ_CONVERGENCE_CACHE: dict[str, tuple[float, "MaterializationResult"]] = {}
@@ -316,7 +312,7 @@ class SubstrateReadFreshness:
 
 ProductReadMode = Literal["converge", "prepared", "observed"]
 _PRODUCT_READ_MODE: ContextVar[ProductReadMode] = ContextVar("product_read_mode", default="converge")
-_LIMITED_READS: ContextVar[list["MaterializationResult"] | None] = ContextVar("limited_product_reads", default=None)
+_OBSERVED_READS: ContextVar[list["MaterializationResult"] | None] = ContextVar("observed_product_reads", default=None)
 
 
 @contextmanager
@@ -339,17 +335,17 @@ def observed_product_reads():
 
     An existing product that is stale or partial is served as
     ``coverage_bound`` with the time it was built. The yielded list collects
-    every stale, partial or unavailable read, so the caller can label its
+    each checked product, including ready ones, so the caller can label its
     answer. An enclosing prepared read stays strict.
     """
-    limited: list[MaterializationResult] = []
+    observed: list[MaterializationResult] = []
     mode = _PRODUCT_READ_MODE.get()
     mode_token = _PRODUCT_READ_MODE.set("prepared" if mode == "prepared" else "observed")
-    limited_token = _LIMITED_READS.set(limited)
+    observed_token = _OBSERVED_READS.set(observed)
     try:
-        yield limited
+        yield observed
     finally:
-        _LIMITED_READS.reset(limited_token)
+        _OBSERVED_READS.reset(observed_token)
         _PRODUCT_READ_MODE.reset(mode_token)
 
 
@@ -375,8 +371,8 @@ def _observe_product(
                     reason=f"{result.reason}; activitywatch_event_index: {upstream.reason}",
                     convergeable=result.convergeable or upstream.convergeable,
                 )
-    collected = _LIMITED_READS.get()
-    if collected is not None and result.status != "ready" and all(
+    collected = _OBSERVED_READS.get()
+    if collected is not None and all(
         (item.name, item.reason) != (result.name, result.reason) for item in collected
     ):
         collected.append(result)
@@ -926,7 +922,9 @@ def substrate_read_freshness(
             fingerprint = _substrate_fingerprint(conn, cfg)
             published = conn.execute(
                 "SELECT max(finished_at) FROM substrate_promotion_run "
-                "WHERE status IN ('ok', 'degraded')"
+                "WHERE status IN ('ok', 'degraded') AND finished_at <= CURRENT_TIMESTAMP "
+                "AND refresh_id = ?",
+                [refresh_id],
             ).fetchone()
             published_at = published[0] if published else None
             build = _latest_full_build(conn) if window is None else _substrate_build_for_window(conn, window)
@@ -979,60 +977,10 @@ def _latest_full_build(conn: Any) -> dict[str, Any] | None:
     return _substrate_build_for_window(conn, (row[0], row[1]))
 
 
-def request_convergence() -> dict[str, Any]:
-    """Throttle automatic requests across callers and restarts, including failures."""
-    from .substrate.connection import latest_refresh_attempt
-
-    require_product_writes("converge")
-    last = latest_refresh_attempt()
-    if last and last["status"] == "unavailable":
-        return {"requested": False, "reason": last["reason"]}
-    if last:
-        retry = datetime.fromisoformat(last["recorded_at"]) + BACKGROUND_REFRESH_INTERVAL
-        if datetime.now(timezone.utc) <= retry:
-            return {
-                "requested": False, "last_run": last, "retry_after": retry.isoformat(),
-                "reason": "automatic refresh waits 24 hours after publication or a failed attempt",
-            }
-    result = _submit_convergence()
-    if last:
-        result["last_run"] = last
-    return result
-
-
-def _submit_convergence() -> dict[str, Any]:
-    try:
-        result = subprocess.run(
-            CONVERGE_COMMAND, capture_output=True, text=True, timeout=60, check=False
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return {"requested": False, "error": f"{type(exc).__name__}: {exc}"}
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()[:500]
-        return {"requested": False, "error": detail or f"agentctl exited {result.returncode}"}
-    try:
-        job: Any = json.loads(result.stdout) if result.stdout.strip() else None
-    except ValueError:
-        job = None
-    if not isinstance(job, dict):
-        return {"requested": False, "error": "AgentCTL returned no job confirmation"}
-    job = {key: job[key] for key in ("job_id", "task_id", "phase", "skipped", "active") if key in job}
-    if job.get("skipped"):
-        return {"requested": False, "job": job, "reason": "convergence already queued or running"}
-    return {"requested": True, "job": job}
-
-
-
 def _ensure_substrate_materialized_for_read(
     *, window: tuple[date, date] | None
 ) -> MaterializationResult:
-    """Serve the published generation and request convergence when stale.
-
-    Reads never build a generation in-process. A stale window can request
-    the rate-limited AgentCTL ``converge`` operation, except inside
-    ``observed_product_reads``. Either way the read is answered from the
-    published generation, labelled with its publication time.
-    """
+    """Report serving coverage without submitting maintenance."""
     from .substrate.connection import substrate_path
 
     started = datetime.now(timezone.utc)
@@ -1052,28 +1000,17 @@ def _ensure_substrate_materialized_for_read(
             "evidence_graph_substrate", "ready", False, freshness.reason,
             _elapsed_ms(started), (substrate_path(),), high_water, coverage,
         )
-    if _PRODUCT_READ_MODE.get() == "observed":
-        requested = (
-            f"refresh with `{' '.join(CONVERGE_COMMAND)}`"
-            if freshness.convergeable
-            else "converge cannot republish this window"
-        )
-    elif freshness.convergeable:
-        convergence = request_convergence()
-        coverage["convergence"] = convergence
-        requested = (
-            "converge requested through AgentCTL"
-            if convergence.get("requested")
-            else convergence.get("reason") or f"converge request failed: {convergence.get('error')}"
-        )
-    else:
-        requested = "converge cannot republish this window"
+    advice = (
+        f"refresh with `{CONVERGE_COMMAND}`"
+        if freshness.convergeable
+        else "converge cannot republish this window"
+    )
     return MaterializationResult(
         "evidence_graph_substrate",
         "coverage_bound",
         False,
         f"{freshness.reason}; serving generation {freshness.serving_refresh_id} "
-        f"published {published or 'at an unknown time'}; {requested}",
+        f"published {published or 'at an unknown time'}; {advice}",
         _elapsed_ms(started),
         (substrate_path(),),
         high_water,

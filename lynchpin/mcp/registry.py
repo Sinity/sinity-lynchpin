@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from lynchpin.mcp.project_contracts import PROJECT_INPUTS, input_schema
 
-EffectMode = Literal["read", "converge", "write"]
+EffectMode = Literal["read", "write"]
 
 
 @dataclass(frozen=True)
@@ -109,30 +109,30 @@ PUBLIC_TOOLS: tuple[PublicToolSpec, ...] = (
         name="lynchpin_evidence",
         group="evidence",
         description="Evidence graph, claims, walks, coverage, confidence, and cross-reference views.",
-        effect_mode="converge",
+        effect_mode="read",
         actions=(
-            ActionSpec("graph", "Evidence graph build list or summary.", "converge", parameters=("refresh_id", "start", "end"), response_kind="evidence_graph"),
-            ActionSpec("timeline", "Paged evidence/project-day timeline; reuse refresh_id, expected_publication_id, and next_offset.", "converge", parameters=("refresh_id", "start", "end", "project", "limit", "offset", "expected_publication_id"), response_kind="timeline"),
-            ActionSpec("walk", "Walk evidence graph edges from a node.", "converge", parameters=("start_id", "refresh_id", "limit"), requires=("start_id",), response_kind="evidence_walk"),
-            ActionSpec("claims", "Paginated analysis claims; reuse refresh_id, expected_publication_id, and next_offset.", "converge", parameters=("start", "end", "project", "refresh_id", "limit", "offset", "expected_publication_id"), response_kind="analysis_claims"),
-            ActionSpec("claim_evidence", "Paged evidence for one analysis claim; reuse refresh_id, expected_publication_id, and next_offset.", "converge", parameters=("claim_id", "refresh_id", "limit", "offset", "expected_publication_id"), requires=("claim_id",), response_kind="claim_evidence"),
+            ActionSpec("graph", "Evidence graph build list or summary.", "read", parameters=("refresh_id", "start", "end"), response_kind="evidence_graph"),
+            ActionSpec("timeline", "Paged evidence/project-day timeline; reuse refresh_id, expected_publication_id, and next_offset.", "read", parameters=("refresh_id", "start", "end", "project", "limit", "offset", "expected_publication_id"), response_kind="timeline"),
+            ActionSpec("walk", "Walk evidence graph edges from a node.", "read", parameters=("start_id", "refresh_id", "limit"), requires=("start_id",), response_kind="evidence_walk"),
+            ActionSpec("claims", "Paginated analysis claims; reuse refresh_id, expected_publication_id, and next_offset.", "read", parameters=("start", "end", "project", "refresh_id", "limit", "offset", "expected_publication_id"), response_kind="analysis_claims"),
+            ActionSpec("claim_evidence", "Paged evidence for one analysis claim; reuse refresh_id, expected_publication_id, and next_offset.", "read", parameters=("claim_id", "refresh_id", "limit", "offset", "expected_publication_id"), requires=("claim_id",), response_kind="claim_evidence"),
             ActionSpec("coverage", "Source contract coverage.", "read", parameters=("project", "start", "end"), response_kind="coverage"),
-            ActionSpec("confidence", "Substrate confidence matrix.", "converge", parameters=("refresh_id",), response_kind="confidence_matrix"),
-            ActionSpec("crossref", "Cross-source URL/reference aggregation.", "converge", parameters=("start", "end", "limit"), requires=("start", "end"), response_kind="crossref"),
+            ActionSpec("confidence", "Substrate confidence matrix.", "read", parameters=("refresh_id",), response_kind="confidence_matrix"),
+            ActionSpec("crossref", "Cross-source URL/reference aggregation.", "read", parameters=("start", "end", "limit"), requires=("start", "end"), response_kind="crossref"),
         ),
     ),
     PublicToolSpec(
         name="lynchpin_project",
         group="project",
         description="Repository, code velocity, hotspots, GitHub, and code snapshots.",
-        effect_mode="converge",
+        effect_mode="read",
         actions=(
             ActionSpec("repos", "Known repo names and roots.", response_kind="repo_list"),
             ActionSpec("files", "Repo file listing.", parameters=("repo", "project", "limit"), requires=("repo_or_project",), response_kind="repo_files"),
             ActionSpec("commits", "Recent repo commits.", parameters=("repo", "project", "limit"), requires=("repo_or_project",), response_kind="commits"),
-            ActionSpec("velocity", "Code velocity and throughput views.", "converge", parameters=("repo", "project", "view", "start", "end"), views=("throughput", "daily", "weekly"), requires=("repo_or_project",), response_kind="velocity"),
-            ActionSpec("hotspots", "File/symbol hotspots and refactor candidates.", "converge", parameters=("repo", "project", "view", "limit"), views=("files", "symbols", "refactors"), response_kind="hotspots"),
-            ActionSpec("change_kinds", "Commit conventional and breaking-change views.", "converge", parameters=("repo", "project", "view"), views=("conventional", "breaking"), response_kind="change_analysis"),
+            ActionSpec("velocity", "Code velocity and throughput views.", "read", parameters=("repo", "project", "view", "start", "end"), views=("throughput", "daily", "weekly"), requires=("repo_or_project",), response_kind="velocity"),
+            ActionSpec("hotspots", "File/symbol hotspots and refactor candidates.", "read", parameters=("repo", "project", "view", "limit"), views=("files", "symbols", "refactors"), response_kind="hotspots"),
+            ActionSpec("change_kinds", "Commit conventional and breaking-change views.", "read", parameters=("repo", "project", "view"), views=("conventional", "breaking"), response_kind="change_analysis"),
             ActionSpec("github", "Paged GitHub issue/PR list and detail; lists report unknown total and a publication-bound next_offset.", "read", parameters=("repo", "project", "view", "number", "state", "limit", "offset", "expected_publication_id"), views=("prs", "issues", "issue"), response_kind="github_items"),
             ActionSpec("campaign_evidence", "Revision-bound acceptance evidence for owner-selected Beads closure.", "read", parameters=tuple(PROJECT_INPUTS["campaign_evidence"].model_fields), requires=tuple(input_schema("campaign_evidence").get("required", [])), response_kind="campaign_evidence"),
             ActionSpec("campaign_progress", "Task closure and independently proven campaign progress.", "read", parameters=tuple(PROJECT_INPUTS["campaign_progress"].model_fields), requires=tuple(input_schema("campaign_progress").get("required", [])), response_kind="campaign_progress"),
@@ -143,18 +143,18 @@ PUBLIC_TOOLS: tuple[PublicToolSpec, ...] = (
     PublicToolSpec(
         name="lynchpin_personal",
         group="personal",
-        description="Personal signals, health, communications, web, bookmarks and reports. Converging actions serve retained products and request background refreshes.",
-        effect_mode="converge",
+        description="Personal signals, health, communications, web, bookmarks and reports. Reads retained products without refreshing them.",
+        effect_mode="read",
         actions=(
-            ActionSpec("daily", "Normalized personal daily signals from one resolved product refresh, with serving identity and per-source coverage states.", "converge", parameters=("start", "end", "source", "limit"), response_kind="personal_daily"),
-            ActionSpec("activity", "ActivityWatch/activity-content/focus views.", "converge", parameters=("view", "start", "end", "limit"), views=("daily", "focus", "titles", "unmatched", "coverage"), response_kind="activity"),
+            ActionSpec("daily", "Normalized personal daily signals from one resolved product refresh, with serving identity and per-source coverage states.", "read", parameters=("start", "end", "source", "limit"), response_kind="personal_daily"),
+            ActionSpec("activity", "ActivityWatch/activity-content/focus views.", "read", parameters=("view", "start", "end", "limit"), views=("daily", "focus", "titles", "unmatched", "coverage"), response_kind="activity"),
             ActionSpec("phone", "Phone event captures, including backfilled Health Connect records.", "read", parameters=("start", "end", "source", "limit"), response_kind="phone_events"),
             ActionSpec("health", "Dated daily health by default; explicit trend reports substrate promotion confidence. Phone Health Connect, Xiaomi cloud, and coverage are separate views.", "read", parameters=("view", "start", "end", "source", "limit"), views=("trend", "daily", "stress", "heart_rate", "hrv", "phone_health", "xiaomi", "coverage"), response_kind="health"),
-            ActionSpec("communications", "Communication events and daily summaries.", "converge", parameters=("view", "start", "end", "limit"), response_kind="communications"),
-            ActionSpec("web", "Web and Google Takeout activity.", "converge", parameters=("view", "start", "end", "query", "limit"), views=("daily", "provenance", "takeout"), response_kind="web_activity"),
-            ActionSpec("bookmarks", "Paged browser and Raindrop bookmark search, or browser daily summaries.", "converge", parameters=("view", "query", "start", "end", "source", "limit", "offset", "expected_source_revision"), response_kind="bookmarks"),
-            ActionSpec("media", "Spotify/media daily summaries.", "converge", parameters=("start", "end"), response_kind="media_daily"),
-            ActionSpec("operator", "Operator rhythm and retrospective readiness.", "converge", parameters=("view", "start", "end", "project"), views=("rhythm", "readiness"), response_kind="operator"),
+            ActionSpec("communications", "Communication events and daily summaries.", "read", parameters=("view", "start", "end", "limit"), response_kind="communications"),
+            ActionSpec("web", "Web and Google Takeout activity.", "read", parameters=("view", "start", "end", "query", "limit"), views=("daily", "provenance", "takeout"), response_kind="web_activity"),
+            ActionSpec("bookmarks", "Paged browser and Raindrop bookmark search, or browser daily summaries.", "read", parameters=("view", "query", "start", "end", "source", "limit", "offset", "expected_source_revision"), response_kind="bookmarks"),
+            ActionSpec("media", "Spotify/media daily summaries.", "read", parameters=("start", "end"), response_kind="media_daily"),
+            ActionSpec("operator", "Operator rhythm and retrospective readiness.", "read", parameters=("view", "start", "end", "project"), views=("rhythm", "readiness"), response_kind="operator"),
             ActionSpec("reports", "Generated cross-source personal analysis reports.", "read", parameters=("view",), views=("anomaly", "life_phase", "productivity", "substance", "burnout"), response_kind="analysis_report"),
         ),
     ),

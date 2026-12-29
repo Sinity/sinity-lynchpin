@@ -85,16 +85,12 @@ def _compact_materialization_snapshot(status: dict[str, Any]) -> dict[str, Any]:
     snapshot_id = status.get("latest_materialized_refresh_id")
     available_id = status.get("latest_available_refresh_id")
     ready = bool(product_present and snapshot_id)
-    from lynchpin.substrate.connection import latest_refresh_attempt
-
-    last_run = latest_refresh_attempt()
     health = {}
     if ready:
         health = materialization_health(
             recorded_at=status.get("latest_recorded_at"),
             available_status=status.get("latest_available_status"),
             available_reason=status.get("latest_available_reason"),
-            last_run=last_run,
         )
         reason = health["reason"]
         materialization_status = health["status"]
@@ -118,7 +114,6 @@ def _compact_materialization_snapshot(status: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": materialization_status,
         **health,
-        "last_run": last_run,
         "primary_product": "evidence_graph_substrate",
         "reason": reason,
         "latest_materialized_refresh_id": snapshot_id,
@@ -143,7 +138,7 @@ def _compact_materialization_snapshot(status: dict[str, Any]) -> dict[str, Any]:
 
 def materialization_health(
     *, recorded_at: Any, available_status: str | None, available_reason: str | None,
-    last_run: dict[str, Any] | None, now: datetime | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Keep successful publication, current freshness, and job outcome distinct."""
     observed_at = now or datetime.now(timezone.utc)
@@ -153,7 +148,7 @@ def materialization_health(
             recorded = recorded.replace(tzinfo=timezone.utc)
     except ValueError:
         recorded = None
-    age_hours = max(0.0, (observed_at - recorded).total_seconds() / 3600) if recorded else None
+    age_hours = (observed_at - recorded).total_seconds() / 3600 if recorded and recorded <= observed_at else None
     freshness = "unknown" if age_hours is None else "stale" if age_hours > 48 else "current"
     reasons = []
     state = "ready"
@@ -168,11 +163,6 @@ def materialization_health(
         reasons.append(f"latest promotion status is {available_status}")
         if available_reason:
             reasons.append(available_reason)
-    if last_run and last_run["status"] in {"failed", "cancelled", "interrupted"}:
-        failed_at = datetime.fromisoformat(last_run["recorded_at"])
-        if recorded is None or failed_at > recorded:
-            state = "failed"
-            reasons.append(f"candidate {last_run['attempt']} {last_run['status']} after the serving promotion")
     return {
         "status": state,
         "reason": "; ".join(reasons) if reasons else "substrate has a recent successful promotion",

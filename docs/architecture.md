@@ -203,35 +203,21 @@ Schema setup applies metadata, migrations, tables, indexes and views in one owne
 
 ## Freshness and convergence
 
-CLI and library reads can rebuild bounded products inline. Personal MCP
-queries read the retained products first. For stale, partial or missing inputs,
-`meta.materialization_caveats` gives the reason, coverage and original build
-or publication time when available. Missing products can still prevent an
-answer. A `read` action never requests work.
-
-A personal `converge` action requests one background job after the read if
-incremental maintenance can help. The same AgentCTL `converge` operation
-refreshes shared inputs and publishes the substrate for daily and media
-queries. Live inputs can advance during a run. Automatic requests therefore
-wait 24 hours after the latest publication or abandoned candidate, whichever
-is newer. Every process reads the verified manifest's `publication_at` and
-the newest candidate receipt's modification time. A missing or unreadable
-publication time on an existing generation prevents an automatic request.
-AgentCTL's `--if-idle` covers simultaneous requests. Explicit operations do
-not use this delay.
-
-`meta.convergence` identifies the job or explains why none was started.
-`last_run` gives the time and outcome when known, including failed steps
-when recorded. Those steps describe the shared job and may concern a
-different input. During the waiting period `retry_after` gives the next
-eligible time. A later query sees whatever has successfully published by then.
+CLI and library reads can rebuild bounded local products inline. MCP queries
+never submit maintenance jobs. Only browser capture is scheduled.
+`meta.observed_at` dates the observation. For checked products,
+`meta.product_as_of` gives each original build or promotion time, or null
+when unknown. `meta.materialization_caveats` explains incomplete coverage.
+Missing products can prevent an answer. When incremental maintenance can help,
+`meta.refresh_command` gives `agentctl job start --if-idle lynchpin converge`.
+The caller decides whether to run it. A known capture gap alone needs no job.
 
 An unpinned substrate read compares the published
 generation with current inputs for the requested window
 (`substrate_read_freshness`): a full-scope graph build must cover the window,
 and no input visible to it may have changed since publication. A stale window
 that reaches into the trailing span incremental maintenance republishes, or
-past the published end, can request the same rate-limited `converge` job.
+past the published end, gets the incremental refresh command.
 The read is then answered from the published generation, reported as
 `coverage_bound` with its refresh identity and publication time. Changed inputs
 for older history are reported but do not start converge; they need an explicit
@@ -309,10 +295,9 @@ Each incremental candidate has a distinct graph refresh identity, including
 repeated runs over the same date window, so its predecessor remains eligible.
 A source success does not by itself establish a published graph generation.
 Runtime and compact status report the recorded promotion time and freshness
-alongside the refresh ID. Both use the same publication and candidate
-receipts as automatic refresh requests. A failed, interrupted or cancelled
-candidate after promotion appears in `last_run`. Serving freshness degrades
-after 48 hours. The browser capture timer says nothing about publication.
+alongside the refresh ID. Serving freshness degrades after 48 hours.
+Candidate receipts are maintenance diagnostics. A failed operation does
+not change the age or status of the serving promotion.
 For a dated source with a proven historical product more than 31 days behind,
 each maintenance pass processes one bounded window. A manifest with an
 unfinished window stays eligible on the next pass even if its input fingerprint

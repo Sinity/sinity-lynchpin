@@ -52,11 +52,9 @@ hold_still              ppg, tremor  none (empty; scored via prime trace_file)  
 ======================  ========  ==================  ============================  ===============================
 
 Because of those two rows, a stroop or breath-counting series that spans the
-migration changes both name and scale at the boundary. Neither aggregation
-here blends the two: ``daily_instrument_metrics`` reports one metric name per
-(date, instrument) and averages only the runs carrying it, and
-``analysis.psychometric_correlations`` correlates only the days that agree on
-the instrument's dominant name.
+migration changes both name and scale at the boundary. The reader
+``daily_instrument_metrics`` reports one metric name per (date, instrument)
+and averages only the runs carrying it. Compare like metrics across days.
 
 A run whose engine/fields don't match any of the above falls through with
 ``primary_metric_value=None``; the run still counts towards ``run_count``

@@ -485,37 +485,23 @@ def test_freshness_is_judged_per_requested_window(monkeypatch) -> None:
     assert gap.serving_window == (date(2011, 1, 30), date(2026, 10, 28))
 
 
-@pytest.mark.convergence_request
-def test_stale_read_requests_agentctl_converge_and_serves_published_generation(monkeypatch, tmp_path: Path) -> None:
+def test_stale_read_suggests_converge_and_serves_published_generation(monkeypatch, tmp_path: Path) -> None:
     published = materialization.SubstrateReadFreshness(
         (date(2026, 12, 1), date(2026, 12, 15)), False, "no published graph build covers the requested window",
         "fp", True, "base", (date(2011, 1, 30), date(2026, 10, 28)),
         published_at=__import__("datetime").datetime(2026, 10, 27, 23, 0),
     )
-    calls: list[tuple[str, ...]] = []
-
-    class Completed:
-        returncode = 0
-        stdout = '{"job_id": 7}'
-        stderr = ""
-
-    def run(command, **_kwargs):
-        calls.append(tuple(command))
-        return Completed()
-
     monkeypatch.setattr(materialization, "substrate_read_freshness", lambda **_kwargs: published)
-    monkeypatch.setattr(materialization.subprocess, "run", run)
     monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: tmp_path / "substrate.duckdb")
 
     result = materialization._ensure_substrate_materialized_for_read(window=published.requested_window)
 
-    assert calls == [materialization.CONVERGE_COMMAND]
-    assert "--if-idle" in calls[0]
+    assert "agentctl job start --if-idle lynchpin converge" in result.reason
     assert result.status == "coverage_bound"
     assert result.changed is False
     assert result.source_high_water["serving_refresh_id"] == "base"
     assert result.source_high_water["published_at"] == "2026-10-27T23:00:00"
-    assert result.coverage["convergence"] == {"requested": True, "job": {"job_id": 7}}
+    assert "convergence" not in result.coverage
 
 
 def test_unconvergeable_stale_history_does_not_start_converge(monkeypatch, tmp_path: Path) -> None:
@@ -523,11 +509,7 @@ def test_unconvergeable_stale_history_does_not_start_converge(monkeypatch, tmp_p
         (date(2026, 3, 1), date(2026, 3, 8)), False, "history changed", "fp", False, "base",
     )
 
-    def fail(*_args, **_kwargs):
-        raise AssertionError("historical repair is explicit")
-
     monkeypatch.setattr(materialization, "substrate_read_freshness", lambda **_kwargs: stale)
-    monkeypatch.setattr(materialization, "request_convergence", fail)
     monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: tmp_path / "substrate.duckdb")
 
     result = materialization._ensure_substrate_materialized_for_read(window=stale.requested_window)
@@ -695,7 +677,6 @@ def forbid_writers(monkeypatch):
         pytest.fail("a read-only request started a refresh")
 
     monkeypatch.setattr(production, "handler_registry", refuse)
-    monkeypatch.setattr(materialization, "request_convergence", refuse)
     materialization._READ_CONVERGENCE_CACHE.clear()
 
 
@@ -725,7 +706,7 @@ def test_observed_read_labels_what_exists(monkeypatch, tmp_path, forbid_writers,
 
     assert result.status == expected
     assert result.changed is False
-    assert [item.status for item in limited] == ([] if expected == "ready" else [expected])
+    assert [item.status for item in limited] == [expected]
     if expected == "coverage_bound":
         assert result.source_high_water["materialized_at"] == "2026-08-02T04:00:00+02:00"
         assert result.coverage["covered_days"] == 2
@@ -733,17 +714,16 @@ def test_observed_read_labels_what_exists(monkeypatch, tmp_path, forbid_writers,
         assert result.coverage["fully_covers_requested_window"] is False
 
 
-@pytest.mark.convergence_request
-@pytest.mark.parametrize("outcome", ["active", "refused", "known_gap"])
-def test_personal_web_reads_once_before_requesting_refresh(monkeypatch, tmp_path, outcome):
+@pytest.mark.parametrize("outcome", ["stale", "ready", "known_gap"])
+def test_personal_web_reports_time_and_only_suggests_useful_refreshes(monkeypatch, tmp_path, outcome):
     from datetime import datetime, timezone
     from types import SimpleNamespace
     from lynchpin.mcp.tools.public import lynchpin_personal
 
     events = []
     row = _retained_product(
-        tmp_path, "webhistory", covered_dates=(date(2026, 8, 1), date(2026, 8, 3)),
-        status="ready" if outcome == "known_gap" else "partial", reason="new input",
+        tmp_path, "webhistory", covered_dates=tuple(date(2026, 8, day) for day in ((1, 3) if outcome == "known_gap" else (1, 2, 3))),
+        status="partial" if outcome == "stale" else "ready", reason="new input",
     )
 
     def audit(name, **kwargs):
@@ -755,32 +735,23 @@ def test_personal_web_reads_once_before_requesting_refresh(monkeypatch, tmp_path
         events.append("read")
         yield SimpleNamespace(timestamp=datetime(2026, 8, 1, 12, tzinfo=timezone.utc), url="https://example.test/")
 
-    def submit(command, **kwargs):
-        assert command == materialization.CONVERGE_COMMAND and "--if-idle" in command
-        events.append("request")
-        if outcome == "refused":
-            raise OSError("queue unavailable")
-        return SimpleNamespace(returncode=0, stdout='{"skipped":true,"active":[42],"path":"private"}')
-
     monkeypatch.setattr(materialization, "_audit_one", audit)
     monkeypatch.setattr("lynchpin.sources.web._iter_all_visits", visits)
-    monkeypatch.setattr(materialization.subprocess, "run", submit)
     result = lynchpin_personal(action="web", start="2026-08-01", end="2026-08-03")
     assert result["ok"] and result["data"][0]["total_visits"] == 1
     meta = result["meta"]
-    caveat, = meta["materialization_caveats"]
-    assert caveat["as_of"] == "2026-08-02T04:00:00+02:00"
-    if outcome == "known_gap":
-        assert events == ["webhistory", "read"]
-        assert "convergence" not in meta
+    assert events == ["webhistory", "read"]
+    assert meta["product_as_of"]["webhistory"] == "2026-08-02T04:00:00+02:00"
+    assert "convergence" not in meta
+    if outcome == "stale":
+        assert meta["refresh_command"] == "agentctl job start --if-idle lynchpin converge"
     else:
-        assert events == ["webhistory", "read", "request"]
-        assert caveat["reason"] == "new input"
-        if outcome == "active":
-            assert meta["convergence"]["job"] == {"skipped": True, "active": [42]}
-        else:
-            assert not meta["convergence"]["requested"]
-            assert "queue unavailable" in meta["convergence"]["error"]
+        assert "refresh_command" not in meta
+    if outcome == "ready":
+        assert "materialization_caveats" not in meta
+    else:
+        caveat, = meta["materialization_caveats"]
+        assert caveat["as_of"] == "2026-08-02T04:00:00+02:00"
 
 
 def test_observed_read_reports_an_index_behind_its_native_events(monkeypatch, tmp_path, forbid_writers):
@@ -851,65 +822,3 @@ def test_content_days_before_the_first_activitywatch_event_are_a_known_bound(mon
     with materialization.prepared_product_reads():
         result = materialization.ensure_materialized("activity_content", window=(date(2026, 7, 1), date(2026, 8, 6)))
     assert result.status == expected
-
-
-def _read_stale_web_after_restart(root):
-    from unittest.mock import patch
-    from lynchpin.mcp.tools.public import lynchpin_personal
-
-    row = _retained_product(root, "webhistory", status="partial", reason="live inputs advanced")
-    with (
-        patch.object(materialization, "_audit_one", return_value=row),
-        patch.object(materialization, "_submit_convergence", side_effect=AssertionError("unexpected job")),
-        patch("lynchpin.sources.web._iter_all_visits", return_value=iter(())),
-    ):
-        result = lynchpin_personal(action="web", start="2026-08-01", end="2026-08-03")
-        assert result["ok"], result
-        return result["meta"]["convergence"]
-
-
-@pytest.mark.parametrize("outcome", ["published", "failed"])
-def test_restart_respects_the_latest_refresh_attempt(tmp_path, outcome, monkeypatch):
-    from datetime import datetime, timezone
-    import json
-    import multiprocessing
-    import os
-    from lynchpin.substrate.connection import _write_candidate_receipt, substrate_path
-    from lynchpin.substrate.status_manifest import substrate_status_manifest_path
-
-    canonical = substrate_path()
-    canonical.write_bytes(b"fixture")
-    now = datetime.now(timezone.utc)
-    older = now - timedelta(days=2)
-    recent = now - timedelta(minutes=5)
-    receipt = _write_candidate_receipt(
-        canonical, attempt_id="f" * 32, logical_refresh_id="next", status="failed",
-        error=RuntimeError("abandoned"),
-    )
-
-    def record(published, failed):
-        os.utime(receipt, (failed.timestamp(), failed.timestamp()))
-        substrate_status_manifest_path(canonical).write_text(json.dumps({
-            "dataset": "evidence_graph_substrate", "publication_at": published.isoformat(),
-            "substrate_size_bytes": canonical.stat().st_size,
-            "substrate_mtime_ns": canonical.stat().st_mtime_ns,
-        }))
-
-    if outcome == "published":
-        record(recent, older)
-    else:
-        record(older, recent)
-    first = _read_stale_web_after_restart(tmp_path)
-    with multiprocessing.get_context("spawn").Pool(1) as restarted:
-        second = restarted.apply(_read_stale_web_after_restart, (tmp_path,))
-    assert first == second
-    assert not first["requested"] and "24 hours" in first["reason"]
-    assert first["last_run"]["status"] == outcome
-    stamp = datetime.fromisoformat(first["last_run"]["recorded_at"])
-    assert abs(stamp - recent) < timedelta(seconds=1)
-    assert datetime.fromisoformat(first["retry_after"]) == stamp + timedelta(days=1)
-    substrate_status_manifest_path(canonical).unlink()
-    assert "cannot verify" in materialization.request_convergence()["reason"]
-    record(older, older - timedelta(hours=1))
-    monkeypatch.setattr(materialization, "_submit_convergence", lambda: {"requested": True})
-    assert materialization.request_convergence()["requested"]
