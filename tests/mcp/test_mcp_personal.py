@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.mcp.conftest import reload_config
 
 
 def test_operator_rhythm_returns_rendered_summary(monkeypatch: pytest.MonkeyPatch):
@@ -251,29 +250,6 @@ def test_web_daily_buckets_visits_by_logical_day(monkeypatch: pytest.MonkeyPatch
             "weak_video_visits": 0,
         }
     ]
-
-
-def test_analysis_artifact_status_materializes_before_inventory(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    root = tmp_path / "analysis"
-    root.mkdir()
-    (root / "workflow_mechanics.json").write_text('{"invocation_count": 1}', encoding="utf-8")
-    monkeypatch.setenv("LYNCHPIN_LOCAL_ROOT", str(tmp_path))
-    monkeypatch.setenv("LYNCHPIN_ANALYSIS_OUTPUT_DIR", str(root))
-    reload_config(monkeypatch)
-    calls: list[str] = []
-
-    def fake_ensure_materialized(name: str, *, cfg):
-        calls.append(name)
-        return type("Result", (), {"to_json": lambda self: {"name": name, "status": "ready"}})()
-
-    monkeypatch.setattr("lynchpin.materialization.ensure_materialized", fake_ensure_materialized)
-
-    from lynchpin.mcp.tools.personal import analysis_artifact_status
-
-    rows = analysis_artifact_status()
-
-    assert calls == ["analysis_artifacts"]
-    assert [row["name"] for row in rows] == ["workflow_mechanics.json"]
 
 
 def test_terminal_daily_materializes_atuin_for_requested_window(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1245,7 +1221,6 @@ def test_daily_personal_source_preconditions_use_half_open_windows(
     )
 
     from lynchpin.mcp.tools.personal import (
-        arbtt_focus_daily,
         bookmark_daily,
         communication_daily,
         focus_daily,
@@ -1256,7 +1231,6 @@ def test_daily_personal_source_preconditions_use_half_open_windows(
     bookmark_daily(start="2026-05-01", end="2026-05-03")
     communication_daily(start="2026-05-01", end="2026-05-03")
     focus_daily(start="2026-05-01", end="2026-05-03")
-    arbtt_focus_daily(start="2026-05-01", end="2026-05-03")
 
     assert calls == [
         ("google_takeout", (date(2026, 5, 1), date(2026, 5, 4))),
@@ -1264,13 +1238,11 @@ def test_daily_personal_source_preconditions_use_half_open_windows(
         ("communications", (date(2026, 5, 1), date(2026, 5, 4))),
         ("activitywatch_derived", (date(2026, 5, 1), date(2026, 5, 4))),
         ("arbtt", (date(2026, 5, 1), date(2026, 5, 4))),
-        ("arbtt", (date(2026, 5, 1), date(2026, 5, 4))),
     ]
     assert read_calls == [
         ("browser_bookmarks", False),
         ("communications", False),
         ("activitywatch_derived", False),
-        ("arbtt", False),
         ("arbtt", False),
     ]
 

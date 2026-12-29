@@ -290,32 +290,6 @@ def test_query_substrate_cte_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert result["rows"][0][0] == 42
 
 
-def test_list_substrate_tables_returns_known_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    setup_substrate(tmp_path, monkeypatch)
-
-    from lynchpin.mcp.tools.substrate import list_substrate_tables
-
-    tables = list_substrate_tables()
-    table_names = {t["table"] for t in tables}
-
-    expected = {
-        "commit_fact",
-        "file_change_fact",
-        "symbol_change",
-        "pr_review_row",
-        "evidence_graph_build",
-        "evidence_node",
-        "evidence_edge",
-    }
-    assert expected.issubset(table_names)
-
-    for table in tables:
-        assert isinstance(table["columns"], list)
-        if table["columns"]:
-            assert "name" in table["columns"][0]
-            assert "type" in table["columns"][0]
-
-
 def test_list_evidence_graph_builds_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     setup_substrate(tmp_path, monkeypatch)
 
@@ -1254,7 +1228,7 @@ def test_personal_signal_tool_fails_when_backing_stage_missing(
         personal_daily_signals()
 
 
-def test_promotion_runs_and_analysis_claim_tools(
+def test_analysis_claim_tools(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1264,27 +1238,6 @@ def test_promotion_runs_and_analysis_claim_tools(
     from lynchpin.substrate.connection import connect, substrate_path
 
     with connect(substrate_path()) as conn:
-        conn.execute(
-            """
-            INSERT INTO substrate_promotion_run
-            (refresh_id, status, reason, window_start, window_end, mode, counts, started_at, finished_at)
-            VALUES (
-                'rid-claims', 'ok', NULL, DATE '2026-05-01', DATE '2026-05-02',
-                'materialized', '{"analysis_claims":1}', TIMESTAMPTZ '2026-05-02 00:00:00+00',
-                TIMESTAMPTZ '2026-05-02 00:01:00+00'
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO substrate_run_step
-            (refresh_id, step, status, message, row_count, recorded_at)
-            VALUES (
-                'rid-claims', 'analysis_claims', 'ok', 'promoted claims', 1,
-                TIMESTAMPTZ '2026-05-02 00:01:00+00'
-            )
-            """
-        )
         promote_analysis_claims(
             conn,
             refresh_id="rid-claims",
@@ -1310,18 +1263,12 @@ def test_promotion_runs_and_analysis_claim_tools(
         analysis_claim_calibration,
         analysis_claims,
         claim_evidence,
-        promotion_runs,
-        substrate_run_steps,
     )
 
-    runs = promotion_runs(refresh_id="rid-claims")
-    steps = substrate_run_steps(refresh_id="rid-claims")
     claims = analysis_claims(refresh_id="rid-claims")
     calibration = analysis_claim_calibration(refresh_id="rid-claims")
     evidence = claim_evidence("claim:fixture", refresh_id="rid-claims")
 
-    assert runs[0]["status"] == "ok"
-    assert steps[0]["step"] == "analysis_claims"
     assert claims[0]["summary"] == "fixture claim"
     assert claims[0]["caveats"] == ["fixture caveat"]
     assert calibration["claim_count"] == 1
@@ -1377,110 +1324,6 @@ def test_readiness_report_after_successful_promote(tmp_path: Path, monkeypatch: 
     counts = result["summary"]
     total = counts["ok"] + counts["empty"] + counts["unavailable"] + counts["error"]
     assert total == len(result["sources"])
-
-
-def test_substrate_consistency_audit_uses_registry_source_mapping(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    setup_substrate(tmp_path, monkeypatch)
-
-    from lynchpin.mcp.tools.substrate import substrate_consistency_audit
-    from lynchpin.substrate.connection import connect, substrate_path
-
-    refresh_id = "machine:test"
-    with connect(substrate_path()) as conn:
-        conn.execute(
-            """
-            INSERT INTO machine_metric_sample
-            (observed_at, host, source, source_schema_version, gap_codes, refresh_id)
-            VALUES (?, 'host', 'machine.telemetry', 2, [], ?)
-            """,
-            [datetime(2026, 6, 5, 12), refresh_id],
-        )
-        conn.execute(
-            """
-            INSERT INTO substrate_source_status
-            (refresh_id, source, kind, status, reason, row_count, recorded_at)
-            VALUES (?, 'machine', 'stage', 'ok', NULL, 2, ?)
-            """,
-            [refresh_id, datetime(2026, 6, 5, 13)],
-        )
-
-    result = substrate_consistency_audit()
-
-    assert result["checked_count"] == 1
-    assert result["discrepancies"][0]["source"] == "machine"
-    assert result["discrepancies"][0]["table"] == "machine_metric_sample"
-    assert result["discrepancies"][0]["actual_rows"] == 1
-
-
-def test_substrate_consistency_audit_sums_multi_table_sources(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    setup_substrate(tmp_path, monkeypatch)
-
-    from lynchpin.mcp.tools.substrate import substrate_consistency_audit
-    from lynchpin.substrate.connection import connect, substrate_path
-
-    refresh_id = "work:test"
-    with connect(substrate_path()) as conn:
-        conn.execute(
-            """
-            INSERT INTO work_observation (
-                source, source_id, work_kind, project, command, started_at,
-                ended_at, duration_s, status, host, refresh_id
-            )
-            VALUES (
-                'xtask_history', 'xtask:live:1', 'xtask_invocation', 'sinex',
-                ['check'], TIMESTAMPTZ '2026-06-05 12:00:00+00',
-                TIMESTAMPTZ '2026-06-05 12:02:00+00', 120.0, 'success',
-                'sinnix-prime', ?
-            )
-            """,
-            [refresh_id],
-        )
-        conn.execute(
-            """
-            INSERT INTO work_observation_stage (
-                source, source_id, invocation_source_id, stage_name,
-                started_at, duration_s, success, refresh_id
-            )
-            VALUES (
-                'xtask_history', 'xtask:live:stage:1', 'xtask:live:1', 'clippy',
-                TIMESTAMPTZ '2026-06-05 12:00:00+00', 42.0, true, ?
-            )
-            """,
-            [refresh_id],
-        )
-        conn.execute(
-            """
-            INSERT INTO work_observation_test_result (
-                source, source_id, invocation_source_id, test_name, package,
-                status, duration_s, refresh_id
-            )
-            VALUES (
-                'xtask_history', 'xtask:live:test:1', 'xtask:live:1',
-                'pkg::test_slow', 'pkg', 'pass', 3.5, ?
-            )
-            """,
-            [refresh_id],
-        )
-        conn.execute(
-            """
-            INSERT INTO substrate_source_status
-            (refresh_id, source, kind, status, reason, row_count, recorded_at)
-            VALUES (?, 'work_observations', 'stage', 'ok', NULL, 3, ?)
-            """,
-            [refresh_id, datetime(2026, 6, 5, 13)],
-        )
-
-    result = substrate_consistency_audit()
-
-    assert result["checked_count"] == 1
-    assert result["trustworthy"] is True
-    assert result["discrepancies"] == []
 
 
 def test_machine_work_observation_tools_read_promoted_rows(
@@ -1566,7 +1409,6 @@ def test_machine_work_observation_tools_read_promoted_rows(
         machine_work_failures,
         machine_work_stage_summary,
         machine_work_test_summary,
-        machine_command_performance,
     )
 
     daily = machine_work_observation_daily(
@@ -1577,18 +1419,6 @@ def test_machine_work_observation_tools_read_promoted_rows(
     assert daily["summary"]["row_count"] == 1
     assert daily["rows"][0]["observation_count"] == 1
     assert daily["rows"][0]["median_duration_s"] == 120.0
-
-    command_perf = machine_command_performance(
-        tool="xtask",
-        project="sinex",
-        pressure_only=True,
-        refresh_id="r1",
-    )
-    assert command_perf["summary"]["filtered_count"] == 1
-    assert {row["tool"] for row in command_perf["summary"]["tool_summaries"]} >= {"xtask"}
-    assert command_perf["windows"][0]["source"] == "work_observation"
-    assert command_perf["windows"][0]["machine_pressure_state"] == "io_pressure"
-    assert command_perf["windows"][0]["host_io_pressure_some_avg10_max"] == 72.5
 
     stages = machine_work_stage_summary(stage_name="clippy", refresh_id="r1")
     assert stages["rows"][0]["stage_name"] == "clippy"

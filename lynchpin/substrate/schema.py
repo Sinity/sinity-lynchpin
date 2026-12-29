@@ -4,7 +4,6 @@ Phase 2.1 tables (this file):
 - ``commit_fact``      — git commits (typed shape from GitCommitFact + JSON-layer annotations consumed downstream)
 - ``file_change_fact`` — per-file-per-commit churn
 - ``symbol_change``    — commit × symbol change rows (from active_symbol_changes)
-- ``pr_review_row``    — PR review topology (from M.7)
 
 Phase 2.2 tables (added later):
 - ``evidence_node``, ``evidence_edge``, ``analysis_claim``
@@ -165,43 +164,6 @@ DDL_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX symbol_change_path ON symbol_change(path)",
     "CREATE INDEX symbol_change_qualified_name ON symbol_change(qualified_name)",
     "CREATE INDEX symbol_change_refresh_id ON symbol_change(refresh_id)",
-    # ────────────────────────────────────────────────────────────────────
-    # pr_review_row
-    # ────────────────────────────────────────────────────────────────────
-    """
-    CREATE TABLE pr_review_row (
-        project                       VARCHAR NOT NULL,
-        number                        INTEGER NOT NULL,
-        title                         VARCHAR,
-        state                         VARCHAR,
-        url                           VARCHAR,
-        author                        VARCHAR,
-        created_at                    TIMESTAMPTZ,
-        closed_at                     TIMESTAMPTZ,
-        merged_at                     TIMESTAMPTZ,
-        review_count                  INTEGER NOT NULL DEFAULT 0,
-        review_decisions              VARCHAR[] NOT NULL DEFAULT [],
-        review_round_count            INTEGER NOT NULL DEFAULT 0,
-        reviewer_count                INTEGER NOT NULL DEFAULT 0,
-        reviewers                     VARCHAR[] NOT NULL DEFAULT [],
-        review_comment_count          INTEGER NOT NULL DEFAULT 0,
-        top_level_comment_count       INTEGER NOT NULL DEFAULT 0,
-        changes_requested_count       INTEGER NOT NULL DEFAULT 0,
-        approval_count                INTEGER NOT NULL DEFAULT 0,
-        dismissed_count               INTEGER NOT NULL DEFAULT 0,
-        time_to_first_review_minutes  DOUBLE,
-        time_to_close_minutes         DOUBLE,
-        time_to_merge_minutes         DOUBLE,
-        final_decision                VARCHAR,
-        friction_signals              VARCHAR[] NOT NULL DEFAULT [],
-        refresh_id                    VARCHAR NOT NULL,
-        materialized_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (project, number, refresh_id)
-    )
-    """,
-    "CREATE INDEX pr_review_row_state ON pr_review_row(state)",
-    "CREATE INDEX pr_review_row_merged_at ON pr_review_row(merged_at)",
-    "CREATE INDEX pr_review_row_refresh_id ON pr_review_row(refresh_id)",
     # ────────────────────────────────────────────────────────────────────
     # github_issue — normalized issue metadata + body from github_context
     # ────────────────────────────────────────────────────────────────────

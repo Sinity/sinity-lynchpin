@@ -959,29 +959,6 @@ def focus_daily(start: str, end: str) -> list[dict[str, Any]]:
     return rows
 
 
-def arbtt_focus_daily(start: str, end: str) -> list[dict[str, Any]]:
-    """Daily focus activity from the historical ARBTT capture.
-
-    ARBTT covers 2022-07-12 → 2022-09-26 only. For current focus use
-    ``focus_daily`` (ActivityWatch).
-    """
-    from datetime import date
-
-    from lynchpin.sources.arbtt import daily_arbtt_activity
-
-    start_d = date.fromisoformat(start)
-    end_d = date.fromisoformat(end)
-    _ensure_source_materialized_for_read("arbtt", start=start_d, end=_exclusive_end(end_d))
-    return [
-        _json_safe(row.__dict__)
-        for row in daily_arbtt_activity(
-            start=start_d,
-            end=end_d,
-            ensure=False,
-        )
-    ]
-
-
 def personal_daily_signals(
     start: str | None = None,
     end: str | None = None,
@@ -1365,35 +1342,6 @@ def webhistory_provenance() -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {"status": "malformed", "path": str(path)}
     return {"status": "ready", "path": str(path), **payload}
-
-
-def activitywatch_archive_audit() -> dict[str, Any]:
-    """Schema audit for processed historical ActivityWatch backup databases."""
-    from lynchpin.cli.process_activitywatch_archives import audit_activitywatch_archive_dbs
-
-    return audit_activitywatch_archive_dbs()
-
-
-def analysis_artifact_status() -> list[dict[str, Any]]:
-    """Inventory generated analysis artifacts with availability and shape status."""
-    from lynchpin.core.io import materialize_analysis_artifacts
-    from lynchpin.sources.analysis_artifacts import artifact_inventory
-
-    materialize_analysis_artifacts()
-    return [
-        {
-            "name": artifact.name,
-            "path": str(artifact.path),
-            "kind": artifact.kind,
-            "projects": list(artifact.projects),
-            "size_bytes": artifact.size_bytes,
-            "modified_at": artifact.modified_at.isoformat(),
-            "generated_at": artifact.generated_at.isoformat() if artifact.generated_at else None,
-            "status": artifact.status,
-            "reason": artifact.reason,
-        }
-        for artifact in artifact_inventory()
-    ]
 
 
 def operator_rhythm(

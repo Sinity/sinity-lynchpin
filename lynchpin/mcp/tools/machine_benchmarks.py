@@ -2,7 +2,6 @@
 from typing import Any
 
 from lynchpin.mcp.tools._machine_helpers import _analysis_artifact
-from lynchpin.mcp.tools._utils import json_safe as _json_safe
 
 
 def machine_experiment_claims(
@@ -189,32 +188,6 @@ def machine_matched_designs(limit: int = 100, status: str | None = None) -> dict
             "caveats": payload.get("caveats", []),
         },
         "designs": designs[:max(limit, 0)],
-    }
-
-
-def machine_matched_comparisons(
-    limit: int = 100,
-    candidate_id: str | None = None,
-    boundary_id: str | None = None,
-) -> dict[str, Any]:
-    """Read matched comparison designs, optionally restricted by candidate or boundary."""
-    payload = _analysis_artifact("machine_matched_designs.json")
-    if payload is None:
-        return {"summary": {"status": "missing"}, "comparisons": []}
-    designs = [row for row in payload.get("designs", []) if isinstance(row, dict)]
-    if candidate_id:
-        designs = [row for row in designs if row.get("candidate_id") == candidate_id]
-    if boundary_id:
-        designs = [row for row in designs if row.get("boundary_id") == boundary_id]
-    return {
-        "summary": {
-            "generated_at_utc": payload.get("generated_at_utc"),
-            "generated_for": payload.get("generated_for"),
-            "comparison_count": payload.get("design_count", len(designs)),
-            "supportable_design_count": payload.get("supportable_design_count"),
-            "caveats": payload.get("caveats", []),
-        },
-        "comparisons": designs[:max(limit, 0)],
     }
 
 
@@ -504,50 +477,6 @@ def machine_experiment_manifest_diagnostics(
     }
 
 
-def machine_benchmark_readiness(
-    payload_json: str | None = None,
-    manifest_path: str | None = None,
-    require_file_refs: bool = False,
-) -> dict[str, Any]:
-    """Validate a benchmark manifest payload or file without executing it."""
-    import json
-    from pathlib import Path
-
-    from lynchpin.analysis.machine.controlled_benchmarks import (
-        benchmark_readiness,
-        validate_executed_benchmark_manifest,
-    )
-
-    path = Path(manifest_path) if manifest_path else None
-    if payload_json is not None:
-        try:
-            payload = json.loads(payload_json)
-        except json.JSONDecodeError as exc:
-            return {"status": "invalid_json", "issues": [str(exc)]}
-    elif path is not None:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            return {"status": "invalid_json", "path": str(path), "issues": [str(exc)]}
-    else:
-        return {"status": "missing_input", "issues": ["provide payload_json or manifest_path"]}
-
-    if not isinstance(payload, dict):
-        return {"status": "invalid_payload", "issues": ["benchmark manifest payload must be an object"]}
-    readiness = benchmark_readiness(payload).to_dict()
-    validation = validate_executed_benchmark_manifest(
-        payload,
-        manifest_path=path,
-        require_file_refs=require_file_refs,
-    ).to_dict()
-    return _json_safe({
-        "status": "ok",
-        "path": str(path) if path is not None else None,
-        "readiness": readiness,
-        "executed_manifest_validation": validation,
-    })
-
-
 def machine_derivation_inventory(limit: int = 100, project: str | None = None) -> dict[str, Any]:
     """Read fixed Nix derivation targets available for benchmark plans."""
     payload = _analysis_artifact("machine_derivation_inventory.json")
@@ -761,23 +690,3 @@ def machine_validation_design(
     if view == "boundaries":
         return machine_boundary_candidates(limit=limit, boundary_type=boundary_type, project=project)
     return {"error": f"unknown view {view!r}. choices: summary, splits, boundaries"}
-
-
-def machine_matched(
-    view: str = "designs",
-    limit: int = 100,
-    status: str | None = None,
-    candidate_id: str | None = None,
-    boundary_id: str | None = None,
-    signal: str | None = None,
-) -> Any:
-    """Matched experiment data. view: designs, comparisons, negative_controls, signal_comparisons."""
-    if view == "designs":
-        return machine_matched_designs(limit=limit, status=status)
-    if view == "comparisons":
-        return machine_matched_comparisons(limit=limit, candidate_id=candidate_id, boundary_id=boundary_id)
-    if view == "negative_controls":
-        return machine_negative_controls(limit=limit, status=status, boundary_id=boundary_id)
-    if view == "signal_comparisons":
-        return machine_comparisons(limit=limit, signal=signal)
-    return {"error": f"unknown view {view!r}. choices: designs, comparisons, negative_controls, signal_comparisons"}

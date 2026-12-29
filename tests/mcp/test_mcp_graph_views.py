@@ -78,60 +78,6 @@ def test_project_day_correlations_returns_dataclass_dict(tmp_path: Path, monkeyp
         assert {"project", "date", "commit_count", "source_count"}.issubset(result[0])
 
 
-def test_closure_chain_walks_returns_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    setup_substrate(tmp_path, monkeypatch)
-
-    from lynchpin.mcp.tools.views import closure_chain_walks
-
-    assert closure_chain_walks() == []
-
-
-def test_context_pack_diff_defaults_to_successful_promotion_runs(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    setup_substrate(tmp_path, monkeypatch)
-
-    from lynchpin.substrate.connection import connect, substrate_path
-
-    with connect(substrate_path()) as conn:
-        conn.execute(
-            """
-            INSERT INTO substrate_promotion_run
-            (refresh_id, status, reason, window_start, window_end, mode, counts, started_at, finished_at)
-            VALUES
-              ('rid-old', 'ok', NULL, DATE '2026-05-01', DATE '2026-05-02',
-               'materialized', '{}', TIMESTAMPTZ '2026-06-05 10:00:00+00',
-               TIMESTAMPTZ '2026-06-05 10:01:00+00'),
-              ('rid-new', 'ok', NULL, DATE '2026-05-02', DATE '2026-05-03',
-               'materialized', '{}', TIMESTAMPTZ '2026-06-05 11:00:00+00',
-               TIMESTAMPTZ '2026-06-05 11:01:00+00')
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO substrate_source_status (
-                refresh_id, source, kind, status, reason, row_count,
-                window_start, window_end, recorded_at
-            )
-            VALUES
-              ('rid-old', 'commits', 'stage', 'ok', NULL, 0,
-               DATE '2026-05-01', DATE '2026-05-02', TIMESTAMPTZ '2026-06-05 10:01:00+00'),
-              ('rid-new', 'commits', 'stage', 'ok', NULL, 0,
-               DATE '2026-05-02', DATE '2026-05-03', TIMESTAMPTZ '2026-06-05 11:01:00+00'),
-              ('rid-narrow', 'machine', 'continuous', 'ok', NULL, 0,
-               DATE '2026-06-05', DATE '2026-06-05', TIMESTAMPTZ '2026-06-05 12:00:00+00')
-            """
-        )
-
-    from lynchpin.mcp.tools.views import context_pack_diff
-
-    result = context_pack_diff()
-
-    assert result["refresh_a"] == "rid-old"
-    assert result["refresh_b"] == "rid-new"
-
-
 def test_project_day_correlations_materializes_substrate_before_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import date
 

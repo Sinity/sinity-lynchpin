@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Any
 
 from lynchpin.analysis.machine.status import machine_status_payload
-from lynchpin.core.errors import MaterializationError, SchemaVersionError
+from lynchpin.core.errors import MaterializationError
 
 from lynchpin.mcp.tools._machine_helpers import (
     _analysis_artifact,
@@ -73,61 +73,6 @@ def machine_service_io_for_xtask_invocation(
         invocation_id,
         limit=limit,
         min_total_mib=min_total_mib,
-        include_below_processes=include_below_processes,
-        below_top_per_sample=below_top_per_sample,
-    )
-    return _json_safe(
-        {
-            **report.to_dict(),
-            "source_mode": "direct_live_sources",
-            "source_databases": (
-                "sinex xtask history SQLite",
-                "sinnix machine telemetry SQLite",
-            ),
-            "substrate_promotion_required": False,
-        }
-    )
-
-
-def machine_xtask_contention(
-    start: str | None = None,
-    end: str | None = None,
-    hours: float = 24.0,
-    command: str | None = None,
-    limit: int = 10,
-    min_duration_s: float = 30.0,
-    min_io_full_max: float = 0.0,
-    success_only: bool = False,
-    include_below_processes: bool = False,
-    below_top_per_sample: int = 12,
-) -> dict[str, Any]:
-    """Rank slow xtask invocations and attribute their machine I/O windows.
-
-    Uses direct source reads for xtask history and machine telemetry. DuckDB is
-    not in the read path for this exact-window report.
-    """
-    from datetime import datetime, timedelta, timezone
-
-    from lynchpin.analysis.machine.xtask_contention import analyze_xtask_contention
-
-    end_dt = (
-        datetime.fromisoformat(end.replace("Z", "+00:00"))
-        if end is not None
-        else datetime.now(timezone.utc)
-    )
-    start_dt = (
-        datetime.fromisoformat(start.replace("Z", "+00:00"))
-        if start is not None
-        else end_dt - timedelta(hours=hours)
-    )
-    report = analyze_xtask_contention(
-        start=start_dt,
-        end=end_dt,
-        command=command,
-        limit=limit,
-        min_duration_s=min_duration_s,
-        min_io_full_max=min_io_full_max,
-        include_failures=not success_only,
         include_below_processes=include_below_processes,
         below_top_per_sample=below_top_per_sample,
     )
@@ -275,28 +220,6 @@ def machine_metrics_by_context(
     ]
 
 
-def machine_dataset_inventory(project: str | None = None, start: str | None = None, end: str | None = None) -> dict[str, Any]:
-    """Read machine-analysis table and artifact inventory from readiness output."""
-    del project
-    payload = _analysis_artifact("machine_analysis_readiness.json")
-    if payload is None:
-        return {"summary": {"status": "missing", "filters": {"start": start, "end": end}}, "tables": [], "artifacts": []}
-    tables = payload.get("tables", []) if isinstance(payload.get("tables"), list) else []
-    artifacts = payload.get("artifacts", []) if isinstance(payload.get("artifacts"), list) else []
-    return {
-        "summary": {
-            "generated_at_utc": payload.get("generated_at_utc"),
-            "generated_for": payload.get("generated_for"),
-            "filters": {"start": start, "end": end},
-            "table_count": len(tables),
-            "artifact_count": len(artifacts),
-            "caveats": payload.get("caveats", []),
-        },
-        "tables": tables,
-        "artifacts": artifacts,
-    }
-
-
 def _machine_materialization_health_payload() -> dict[str, Any]:
     payload = _analysis_artifact("machine_analysis_readiness.json")
     report = _analysis_artifact("machine_analysis_materialization_report.json")
@@ -368,35 +291,6 @@ def machine_measurement_system(kind: str | None = None, status: str | None = Non
         },
         "checks": rows,
     }
-
-
-def machine_episodes(
-    start: str | None = None,
-    end: str | None = None,
-    kind: str | None = None,
-    host: str | None = None,
-    limit: int = 100,
-) -> list[dict[str, Any]]:
-    """Read typed machine episodes from the materialized analysis artifact."""
-    from lynchpin.analysis.machine.episodes import EPISODE_DETECTOR_VERSION
-
-    payload = _required_analysis_artifact("machine_episode_analysis.json")
-    if payload.get("detector_version") != EPISODE_DETECTOR_VERSION:
-        raise SchemaVersionError(
-            source="machine_episode_analysis",
-            expected=str(EPISODE_DETECTOR_VERSION),
-            found=str(payload.get("detector_version")),
-        )
-    episodes = [row for row in payload.get("episodes", []) if isinstance(row, dict)]
-    rows = [
-        row
-        for row in episodes
-        if (kind is None or row.get("kind") == kind)
-        and (host is None or row.get("host") == host)
-        and _timestamp_filter(row, start=start, end=end, start_key="started_at", end_key="ended_at")
-    ]
-    rows.sort(key=lambda row: (str(row.get("started_at") or ""), str(row.get("kind") or ""), str(row.get("host") or "")))
-    return rows[:max(limit, 0)]
 
 
 def machine_context_windows(
@@ -883,42 +777,6 @@ def machine_pressure_report(
     )
 
 
-def machine_below_attributions(
-    start: str | None = None,
-    end: str | None = None,
-    episode_kind: str | None = None,
-    capture_id: str | None = None,
-    attribution_source: str = "below",
-    limit: int = 100,
-) -> dict[str, Any]:
-    """Read bounded-below or workload-resource attribution rows for machine episodes."""
-    payload = _analysis_artifact("machine_below_attribution.json")
-    if payload is None:
-        return {"summary": {"status": "missing"}, "attributions": []}
-    row_key = "workload_resource_attributions" if attribution_source == "workload_resource" else "attributions"
-    attributions = [row for row in payload.get(row_key, []) if isinstance(row, dict)]
-    rows = [
-        row
-        for row in attributions
-        if (episode_kind is None or row.get("episode_kind") == episode_kind)
-        and (capture_id is None or row.get("capture_id") == capture_id or row.get("work_source_id") == capture_id)
-        and _timestamp_filter(row, start=start, end=end, start_key="episode_started_at", end_key="episode_ended_at")
-    ]
-    rows.sort(key=lambda row: (-float(row.get("overlap_seconds") or 0), -float(row.get("severity") or 0), str(row.get("episode_started_at") or "")))
-    summary = {
-        "episode_count": payload.get("episode_count"),
-        "attributed_episode_count": payload.get("attributed_episode_count"),
-        "pressure_episode_count": payload.get("pressure_episode_count"),
-        "unattributed_pressure_episode_count": payload.get("unattributed_pressure_episode_count"),
-        "workload_resource_attributed_pressure_episode_count": payload.get("workload_resource_attributed_pressure_episode_count"),
-        "residual_unattributed_pressure_episode_count": payload.get("residual_unattributed_pressure_episode_count"),
-        "capture_count": payload.get("capture_count"),
-        "attribution_source": attribution_source,
-        "caveats": payload.get("caveats", []),
-    }
-    return {"summary": summary, "attributions": rows[:max(limit, 0)]}
-
-
 def machine_below_analysis(section: str = "system", capture_id: str | None = None, limit: int = 100) -> dict[str, Any]:
     """Read materialized below system/process/cgroup summaries."""
     payload = _analysis_artifact("machine_below_analysis.json")
@@ -1046,173 +904,6 @@ def machine_service_state_summary(
     ]
 
 
-def borg_drill_history(
-    limit: int = 50,
-    status: str | None = None,
-    repo: str | None = None,
-) -> dict[str, Any]:
-    """Return random-archive deep-verify drill history written by
-    sinnix-borg-drill (weekly oneshot, one row per repo per invocation).
-
-    The drill complements borg's repository-only check by sampling
-    chunk-content integrity via `borg check --verify-data`. Use this
-    tool to confirm the integrity story for each repo: every row is
-    one archive whose chunks were re-read and verified end-to-end.
-    """
-    from lynchpin.substrate.connection import connect, substrate_path
-    from lynchpin.substrate.machine import load_borg_drill_runs, load_borg_drill_summary
-
-    with connect(substrate_path(), read_only=True) as conn:
-        rows = load_borg_drill_runs(conn, limit=limit, status=status, repo=repo)
-        summary_row = load_borg_drill_summary(conn)
-
-    return {
-        "summary": {
-            "total": int(summary_row[0]) if summary_row else 0,
-            "ok": int(summary_row[1]) if summary_row else 0,
-            "failed": int(summary_row[2]) if summary_row else 0,
-            "last_started_at": _json_safe(summary_row[3]) if summary_row else None,
-            "filters": {"status": status, "repo": repo},
-        },
-        "rows": [
-            {
-                "repo": row[0],
-                "archive": row[1],
-                "started_at": _json_safe(row[2]),
-                "ended_at": _json_safe(row[3]),
-                "duration_s": int(row[4]),
-                "exit_code": int(row[5]),
-                "status": row[6],
-                "within_days": int(row[7]),
-            }
-            for row in rows
-        ],
-    }
-
-
-def sinnix_generation_history(
-    limit: int = 50,
-    host: str | None = None,
-) -> list[dict[str, Any]]:
-    """Return the NixOS-generation activation history captured by the
-    sinnix `lynchpinGenerationLog` activation script.
-
-    Each row corresponds to one `nixos-rebuild switch` activation and
-    carries {host, generation, activated_at, store_path, sinnix_revision,
-    nixos_label}. Use the activated_at column to join against
-    machine_metric_sample.observed_at — the latest activated_at <= a
-    sample's observed_at is the generation that produced the sample.
-    """
-    from lynchpin.substrate.connection import connect, substrate_path
-    from lynchpin.substrate.machine import load_sinnix_generation_rows
-
-    # Import here to allow test patching in the machine module
-    from lynchpin.mcp.tools import _utils as machine_module
-
-    machine_module.ensure_substrate_materialized_for_read(caller="sinnix_generation_history")
-
-    with connect(substrate_path(), read_only=True) as conn:
-        rows = load_sinnix_generation_rows(conn, limit=limit, host=host)
-    return [
-        {
-            "host": row[0],
-            "generation": row[1],
-            "activated_at": _json_safe(row[2]),
-            "store_path": row[3],
-            "sinnix_revision": row[4],
-            "nixos_label": row[5],
-        }
-        for row in rows
-    ]
-
-
-def machine_bufferbloat_summary(
-    start: str | None = None,
-    end: str | None = None,
-    interface: str | None = None,
-    refresh_id: str | None = None,
-) -> dict[str, Any]:
-    """Return per-day bufferbloat measurements from `machine_network_sample`.
-
-    The bufferbloat probe (`bufferbloatIntervalSec=1800` on
-    machine-telemetry) samples the ICMP RTT distribution to 8.8.8.8 by
-    default; the result lands in the `bloat` JSON column. Most rows
-    carry no `bloat` (the cadence is much slower than the per-sample
-    network probe); rows that do carry it expose `avg_ms`, `min_ms`,
-    `max_ms`, `loss`, `status`, `ip`.
-
-    This tool aggregates those rows by day per interface and returns
-    {sample_count, avg_ms_{p50,p95,max}, loss_{p50,p95,max}} so callers
-    can spot regression windows without re-implementing the JSON
-    extraction. With limited data the percentile estimates are weak —
-    use `sample_count` to weight conclusions.
-    """
-    from datetime import date as _date
-
-    from lynchpin.substrate.connection import connect, substrate_path
-    from lynchpin.substrate.machine import load_bufferbloat_daily
-
-    # Import here to allow test patching in the machine module
-    from lynchpin.mcp.tools import _utils as machine_module
-
-    start_d = _date.fromisoformat(start) if start else None
-    end_d = _date.fromisoformat(end) if end else None
-    materialization_end = _exclusive_end(end_d)
-    if refresh_id is None:
-        machine_module.ensure_substrate_materialized_for_read(
-            caller="machine_bufferbloat_summary",
-            window=(start_d, materialization_end) if start_d is not None and materialization_end is not None else None,
-        )
-
-    with connect(substrate_path(), read_only=True) as conn:
-        if refresh_id is None:
-            refresh_id = machine_module.best_materialized_refresh_id(
-                conn,
-                "machine_network_sample",
-                caller="machine_bufferbloat_summary", start=start_d, end=materialization_end,
-            )
-            if refresh_id is None:
-                raise MaterializationError("machine_bufferbloat_summary", reason="no materialized generation covers the requested scope")
-            else:
-                rows = load_bufferbloat_daily(
-                    conn,
-                    refresh_id=refresh_id,
-                    start=start_d,
-                    end=end_d,
-                    interface=interface,
-                )
-        else:
-            rows = load_bufferbloat_daily(
-                conn,
-                refresh_id=refresh_id,
-                start=start_d,
-                end=end_d,
-                interface=interface,
-            )
-
-    return {
-        "summary": {
-            "row_count": len(rows),
-            "refresh_id": refresh_id,
-            "filters": {"start": start, "end": end, "interface": interface},
-        },
-        "rows": [
-            {
-                "day": _json_safe(row[0]),
-                "interface": row[1],
-                "sample_count": int(row[2]),
-                "avg_ms_p50": _round(row[3]),
-                "avg_ms_p95": _round(row[4]),
-                "avg_ms_max": _round(row[5]),
-                "loss_p50": _round(row[6]),
-                "loss_p95": _round(row[7]),
-                "loss_max": _round(row[8]),
-            }
-            for row in rows
-        ],
-    }
-
-
 def machine_gap_summary(
     threshold_pct: float | None = None,
 ) -> dict[str, Any]:
@@ -1279,28 +970,6 @@ def machine_metrics(
             refresh_id=refresh_id,
         )
     return {"error": f"unknown by {by!r}. choices: daily, context, memory, pressure, pressure_report"}
-
-
-def machine_below(
-    view: str = "analysis",
-    section: str = "system",
-    capture_id: str | None = None,
-    episode_kind: str | None = None,
-    attribution_source: str = "below",
-    start: str | None = None,
-    end: str | None = None,
-    kind: str | None = None,
-    limit: int = 100,
-) -> Any:
-    """Below-bound machine analysis. view: analysis, attributions, export_handoff."""
-    if view == "analysis":
-        return machine_below_analysis(section=section, capture_id=capture_id, limit=limit)
-    if view == "attributions":
-        return machine_below_attributions(start=start, end=end, episode_kind=episode_kind, capture_id=capture_id, attribution_source=attribution_source, limit=limit)
-    if view == "export_handoff":
-        from lynchpin.mcp.tools.machine_benchmarks import machine_below_export_handoff
-        return machine_below_export_handoff(limit=limit, kind=kind)
-    return {"error": f"unknown view {view!r}. choices: analysis, attributions, export_handoff"}
 
 
 def machine_service(

@@ -575,7 +575,7 @@ _CONTRACT_CAPABILITIES: dict[str, dict[str, Any]] = {
         "collection_model": "stage",
         "substrate_tables": (
             "commit_fact", "file_change_fact", "symbol_change",
-            "pr_review_row", "evidence_graph_build", "evidence_node",
+            "evidence_graph_build", "evidence_node",
             "evidence_edge", "analysis_claim", "substrate_promotion_run",
             "substrate_source_status",
         ),
@@ -818,7 +818,6 @@ PROMOTION_STAGE_CONTRACTS: tuple[StageContract, ...] = (
     StageContract("file_changes", "file_change_fact"),
     StageContract("symbols", "symbol_change", required=False),
     StageContract("evidence_graph", "evidence_graph_build"),
-    StageContract("pr_review", "pr_review_row", required=False),
     StageContract("spotify_daily", "spotify_daily", required=False),
     StageContract("personal_daily_signal", "personal_daily_signal"),
     StageContract("title_classification", "title_classification", required=False),

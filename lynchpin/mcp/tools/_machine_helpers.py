@@ -9,19 +9,6 @@ from lynchpin.mcp.tools._utils import (
 )
 
 
-def _ensure_machine_materialized_for_read(
-    *,
-    start: Any = None,
-    end: Any = None,
-) -> dict[str, Any]:
-    """Inspect canonical machine telemetry before reading promoted tables."""
-
-    from lynchpin.materialization import ensure_materialized
-
-    window = (start, end) if start is not None and end is not None else None
-    return ensure_materialized("machine", window=window, budget="manual").to_json()
-
-
 def _exclusive_end(end: Any) -> Any:
     return end + timedelta(days=1) if end is not None else None
 
@@ -145,22 +132,6 @@ def _round(value: Any, digits: int = 3) -> float | None:
     if value is None:
         return None
     return round(float(value), digits)
-
-
-def _median(values: list[float]) -> float | None:
-    if not values:
-        return None
-    midpoint = len(values) // 2
-    if len(values) % 2:
-        return round(values[midpoint], 3)
-    return round((values[midpoint - 1] + values[midpoint]) / 2, 3)
-
-
-def _p95(values: list[float]) -> float | None:
-    if not values:
-        return None
-    idx = min(len(values) - 1, int(len(values) * 0.95))
-    return round(values[idx], 3)
 
 
 def _best_refresh_or_none(conn: Any, table: str) -> str | None:

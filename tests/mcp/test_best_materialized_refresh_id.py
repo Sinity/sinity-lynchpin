@@ -916,7 +916,6 @@ def test_activity_content_selector_uses_producer_source_name() -> None:
     ("machine_pressure_explain", "machine"),
     ("machine_pressure_report", "machine"),
     ("machine_service_state_summary", "machine_service_state"),
-    ("machine_bufferbloat_summary", "machine_network_sample"),
 ])
 def test_machine_readers_distinguish_missing_generation_from_empty(name, source, tmp_path, monkeypatch) -> None:
     from lynchpin.core.errors import MaterializationError

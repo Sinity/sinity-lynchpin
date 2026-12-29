@@ -37,34 +37,6 @@ def repo_names() -> list[dict[str, Any]]:
     return [_json_safe(asdict(r)) for r in repos()]
 
 
-def repo_language_stats(repo: str) -> dict[str, Any]:
-    """Language breakdown for a repository via tokei.
-
-    Returns per-language code/comment/blank counts and totals.
-    Returns {"status": "unavailable"} when tokei is not installed.
-    Returns {"error": ..., "known_repos": [...]} for unknown repo names.
-
-    Parameters:
-        repo: Repository name (e.g. "sinity-lynchpin").
-    """
-    from dataclasses import asdict
-    from lynchpin.sources.git import repo_tokei
-
-    err = _validate_repo(repo)
-    if err:
-        return {"error": err, "known_repos": _known_repo_names()}
-
-    try:
-        report = repo_tokei(repo)
-    except SourceUnavailableError as exc:
-        return _unavailable(repo, exc)
-    if report is None:
-        return {"status": "unavailable", "repo": repo, "reason": "tokei not installed"}
-
-    d = asdict(report)
-    return _json_safe(d)
-
-
 def repo_file_list(
     repo: str,
     tracked_only: bool = True,

@@ -50,105 +50,6 @@ def load_source_co_occurrence(
     ).fetchall()
 
 
-# ── cross_source_lag ──────────────────────────────────────────────────────────
-
-
-
-
-# ── project_health ────────────────────────────────────────────────────────────
-
-
-def load_project_health_rows(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-    project: str | None = None,
-) -> list[tuple[Any, ...]]:
-    """Return (project, commits, active_days, prs, avg_merge_hours, symbol_changes, daily_churn_rate)."""
-    from lynchpin.substrate.graph import _logical_graph_relation
-
-    relation, relation_params = _logical_graph_relation(
-        conn,
-        refresh_id=refresh_id,
-        table="project_day_correlation",
-        columns=("project", "date", "commit_count"),
-        key_columns=("project", "date"),
-    )
-    proj_filter = "AND p.project = ?" if project else ""
-    params: list[Any] = [*relation_params, refresh_id, refresh_id]
-    if project:
-        params.append(project)
-
-    return conn.execute(
-        f"""
-        WITH p AS {relation},
-        pr AS (
-            SELECT project, COUNT(*) AS pr_count,
-                   AVG(time_to_merge_minutes)/60.0 AS avg_merge_hours
-            FROM pr_review_row WHERE refresh_id=?
-            GROUP BY project
-        ),
-        sym AS (
-            SELECT project, COUNT(*) AS symbol_changes,
-                   COUNT(*)*1.0/COUNT(DISTINCT date) AS churn_rate
-            FROM symbol_change WHERE refresh_id=?
-            GROUP BY project
-        )
-        SELECT p.project,
-               COALESCE(SUM(p.commit_count),0) AS commits,
-               COUNT(DISTINCT p.date) AS active_days,
-               COALESCE(pr.pr_count,0) AS prs,
-               COALESCE(ROUND(pr.avg_merge_hours,1),0) AS avg_merge_hours,
-               COALESCE(sym.symbol_changes,0) AS symbol_changes,
-               COALESCE(ROUND(sym.churn_rate,1),0) AS daily_churn_rate
-        FROM p
-        LEFT JOIN pr ON p.project=pr.project
-        LEFT JOIN sym ON p.project=sym.project
-        WHERE p.commit_count>0 {proj_filter}
-        GROUP BY p.project, pr.pr_count, pr.avg_merge_hours,
-                 sym.symbol_changes, sym.churn_rate
-        ORDER BY commits DESC
-        """,
-        params,
-    ).fetchall()
-
-
-# ── daily_rhythm_fingerprint ──────────────────────────────────────────────────
-
-
-def load_commit_rhythm_fingerprint(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-    project: str | None = None,
-) -> list[tuple[Any, ...]]:
-    """Return (project, morning, afternoon, evening, night, weekend, weekday, total) rows."""
-    proj_filter = "AND project = ?" if project else ""
-    params: list[Any] = [refresh_id]
-    if project:
-        params.append(project)
-
-    return conn.execute(
-        f"""
-        SELECT project,
-               SUM(CASE WHEN EXTRACT(HOUR FROM authored_at)::INTEGER BETWEEN 5 AND 11 THEN 1 ELSE 0 END) AS morning,
-               SUM(CASE WHEN EXTRACT(HOUR FROM authored_at)::INTEGER BETWEEN 12 AND 16 THEN 1 ELSE 0 END) AS afternoon,
-               SUM(CASE WHEN EXTRACT(HOUR FROM authored_at)::INTEGER BETWEEN 17 AND 21 THEN 1 ELSE 0 END) AS evening,
-               SUM(CASE WHEN EXTRACT(HOUR FROM authored_at)::INTEGER >= 22
-                         OR EXTRACT(HOUR FROM authored_at)::INTEGER <= 4 THEN 1 ELSE 0 END) AS night,
-               -- DuckDB DOW: Sun=0, Mon=1, …, Sat=6. Weekend = Sat (6) + Sun (0).
-               SUM(CASE WHEN EXTRACT(DOW FROM authored_at)::INTEGER IN (0, 6) THEN 1 ELSE 0 END) AS weekend,
-               SUM(CASE WHEN EXTRACT(DOW FROM authored_at)::INTEGER BETWEEN 1 AND 5 THEN 1 ELSE 0 END) AS weekday,
-               COUNT(*) AS total
-        FROM commit_fact
-        WHERE refresh_id = ? {proj_filter}
-        GROUP BY project
-        ORDER BY total DESC
-        """,
-        params,
-    ).fetchall()
-
-
 # ── operator_day_correlation ──────────────────────────────────────────────────
 
 
@@ -305,8 +206,6 @@ def load_activity_title_usage_by_dimension(
 __all__ = [
     "ACTIVITY_TITLE_DIMENSIONS",
     "load_source_co_occurrence",
-    "load_project_health_rows",
-    "load_commit_rhythm_fingerprint",
     "load_operator_day_window",
     "load_operator_day_lag_correlation",
     "load_commit_timestamps_in_range",

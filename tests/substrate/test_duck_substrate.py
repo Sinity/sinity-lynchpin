@@ -5,7 +5,6 @@ Covers:
 - commit_fact promote → load round-trip, idempotence, partition isolation, date
   filtering, project filtering
 - file_change_fact promote → load round-trip
-- pr_review_row promote → load round-trip, friction-signal filter
 - symbol_change promote → load round-trip
 - substrate_path locality
 - read_only connection constraint (documented)

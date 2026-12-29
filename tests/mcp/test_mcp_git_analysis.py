@@ -38,51 +38,6 @@ def test_repo_names_returns_list_of_repos(monkeypatch: pytest.MonkeyPatch) -> No
     assert result[0]["exists"] is True
 
 
-def test_repo_language_stats_unknown_repo_returns_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    import lynchpin.sources.git as _git_src
-
-    monkeypatch.setattr(_git_src, "repos", lambda names=None: _fake_repos())
-    from lynchpin.mcp.tools.git_analysis import repo_language_stats
-
-    result = repo_language_stats(repo="nonexistent")
-    assert "error" in result
-    assert "known_repos" in result
-    assert "nonexistent" in result["error"]
-
-
-def test_repo_language_stats_unavailable_when_no_report(monkeypatch: pytest.MonkeyPatch) -> None:
-    import lynchpin.sources.git as _git_src
-
-    monkeypatch.setattr(_git_src, "repos", lambda names=None: _fake_repos())
-    monkeypatch.setattr(_git_src, "repo_tokei", lambda repo_name: None)
-    from lynchpin.mcp.tools.git_analysis import repo_language_stats
-
-    result = repo_language_stats(repo="lynchpin")
-    assert result["status"] == "unavailable"
-    assert result["repo"] == "lynchpin"
-
-
-def test_repo_language_stats_returns_report(monkeypatch: pytest.MonkeyPatch) -> None:
-    from lynchpin.sources.git import TokeiReport, TokeiLanguageStat
-    import lynchpin.sources.git as _git_src
-
-    report = TokeiReport(
-        repo="lynchpin",
-        total_code=5000,
-        total_lines=6500,
-        languages=[TokeiLanguageStat(language="Python", code=5000, comments=300, blanks=1200)],
-    )
-    monkeypatch.setattr(_git_src, "repos", lambda names=None: _fake_repos())
-    monkeypatch.setattr(_git_src, "repo_tokei", lambda repo_name: report)
-    from lynchpin.mcp.tools.git_analysis import repo_language_stats
-
-    result = repo_language_stats(repo="lynchpin")
-    assert result["repo"] == "lynchpin"
-    assert result["total_code"] == 5000
-    assert len(result["languages"]) == 1
-    assert result["languages"][0]["language"] == "Python"
-
-
 def test_repo_file_list_unknown_repo_returns_error(monkeypatch: pytest.MonkeyPatch) -> None:
     import lynchpin.sources.git as _git_src
 

@@ -14,24 +14,6 @@ if TYPE_CHECKING:
     import duckdb
 
 
-# ── substrate_gap_draft helpers ───────────────────────────────────────────────
-
-
-def load_source_gap_rows(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-) -> list[tuple[Any, ...]]:
-    """Return (source, status, reason, row_count) for unavailable/error sources."""
-    return conn.execute(
-        "SELECT source, status, reason, row_count "
-        "FROM substrate_source_status "
-        "WHERE refresh_id = ? AND status IN ('unavailable', 'error') "
-        "ORDER BY source",
-        [refresh_id],
-    ).fetchall()
-
-
 # ── substrate_confidence_matrix ───────────────────────────────────────────────
 
 
@@ -149,73 +131,6 @@ def load_evidence_source_confidence_rows(
 
 
 
-# ── evidence_confidence ───────────────────────────────────────────────────────
-
-
-def load_evidence_node_source_caveats(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-) -> list[tuple[Any, ...]]:
-    """Return (source, node_count, caveated_pct) rows."""
-    from lynchpin.substrate.graph import _logical_graph_relation
-
-    relation, params = _logical_graph_relation(
-        conn,
-        refresh_id=refresh_id,
-        table="evidence_node",
-        columns=("id", "source", "caveats"),
-        key_columns=("id",),
-    )
-    return conn.execute(
-        f"""
-        SELECT source,
-               COUNT(*) AS node_count,
-               ROUND(SUM(CASE WHEN json_array_length(caveats) > 0 THEN 1 ELSE 0 END)
-                     * 100.0 / COUNT(*), 1) AS caveated_pct
-        FROM {relation}
-        GROUP BY source
-        ORDER BY node_count DESC
-        """,
-        params,
-    ).fetchall()
-
-
-# ── source_anomalies ──────────────────────────────────────────────────────────
-
-
-def load_project_day_anomaly_rows(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-) -> list[tuple[Any, ...]]:
-    """Return (project, date, commit_count, focus_seconds, source_count)."""
-    from lynchpin.substrate.graph import _logical_graph_relation
-
-    relation, params = _logical_graph_relation(
-        conn,
-        refresh_id=refresh_id,
-        table="project_day_correlation",
-        columns=(
-            "project",
-            "date",
-            "commit_count",
-            "focus_seconds",
-            "source_count",
-        ),
-        key_columns=("project", "date"),
-    )
-    return conn.execute(
-        f"""
-        SELECT project, date, commit_count,
-               focus_seconds, source_count
-        FROM {relation}
-        WHERE source_count >= 1
-        """,
-        params,
-    ).fetchall()
-
-
 # ── health_trend ──────────────────────────────────────────────────────────────
 
 
@@ -267,11 +182,8 @@ def load_commits_by_month(
 
 
 __all__ = [
-    "load_source_gap_rows",
     "load_evidence_node_by_source",
     "load_source_status_map",
-    "load_evidence_node_source_caveats",
-    "load_project_day_anomaly_rows",
     "load_ordered_refresh_ids",
     "load_source_status_by_refresh",
     "load_commits_by_month",

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -112,39 +112,6 @@ def test_one_run_from_each_adapter_reads_under_the_same_names(tmp_path: Path) ->
         assert len(readings) == 13 and set(readings.values()) == {None}
         assert run["machine_pressure_state"] is None
         assert run["machine_overlap_seconds"] is None
-
-
-def test_overlapping_runs_repeat_shared_readings_without_a_total(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from lynchpin.mcp.tools.machine_observations import machine_command_performance
-
-    shared = {
-        "host_cpu_pressure_some_avg10_max": 12.0, "host_io_pressure_some_avg10_max": 0.0,
-        "host_memory_pressure_some_avg10_max": 0.0, "shared_nix_daemon_cpu_usage_avg": 40.0,
-        "shared_background_slice_cpu_usage_avg": 0.0,
-    }
-    db = _database(tmp_path, runs=[
-        _xtask(1, **shared), _xtask(2, "failed", **shared),
-        replace(_xtask(3), host_cpu_pressure_some_avg10_max=1.0),
-        _xtask(4, **{**shared, "host_cpu_pressure_some_avg10_max": 0.0}),
-    ])
-    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: db)
-
-    result = machine_command_performance(tool="xtask", refresh_id="r")
-
-    windows = {row["source_id"]: row for row in result["windows"]}
-    for source_id in ("xtask:1", "xtask:2"):
-        assert windows[source_id]["machine_pressure_state"] == "cpu_pressure"
-        assert windows[source_id]["shared_nix_daemon_cpu_usage_avg"] == 40.0
-        assert windows[source_id]["shared_background_slice_cpu_usage_avg"] == 0.0
-        assert windows[source_id]["shared_nix_build_slice_cpu_usage_avg"] is None
-    # One low reading does not make unread resources quiet; three zeros do.
-    assert windows["xtask:3"]["machine_pressure_state"] is None
-    assert windows["xtask:4"]["machine_pressure_state"] == "quiet"
-    [summary] = result["summary"]["tool_summaries"]
-    assert not [name for name in summary if name.startswith(("host_", "shared_", "shm_"))]
-    assert (summary["command_count"], summary["error_count"], summary["pressure_overlap_count"]) == (4, 1, 2)
 
 
 def test_outcomes_compare_across_ledger_vocabularies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

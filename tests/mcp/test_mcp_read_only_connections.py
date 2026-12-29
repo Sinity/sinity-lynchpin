@@ -28,12 +28,10 @@ def test_nominal_mcp_read_routes_open_read_only_connections(
 
     from lynchpin.mcp.tools.public import lynchpin_evidence
     from lynchpin.mcp.tools.views import (
-        closure_chain_walks,
         project_day_correlations,
     )
 
     assert project_day_correlations(refresh_id="missing") == []
-    assert closure_chain_walks(refresh_id="missing") == []
     assert lynchpin_evidence(action="timeline", refresh_id="missing")["ok"] is True
 
     assert calls and all(calls)

@@ -115,58 +115,6 @@ def machine_mechanism_hypotheses(
     }
 
 
-def machine_claim_evidence(claim_id: str) -> dict[str, Any]:
-    """Join one machine attribution claim to assumptions and upstream evidence ids."""
-    claims = _analysis_artifact("machine_attribution_claims.json") or {}
-    assumptions = _analysis_artifact("machine_assumption_checks.json") or {}
-    gaps = _analysis_artifact("machine_instrumentation_gaps.json") or {}
-    support = _analysis_artifact("machine_support_assessment.json") or {}
-    matched = _analysis_artifact("machine_matched_designs.json") or {}
-    negative = _analysis_artifact("machine_negative_controls.json") or {}
-    claim = next(
-        (row for row in claims.get("claims", []) if isinstance(row, dict) and row.get("claim_id") == claim_id),
-        None,
-    )
-    source_ids = set(claim.get("source_ids", [])) if isinstance(claim, dict) else set()
-    matched_designs = [
-        row for row in matched.get("designs", [])
-        if isinstance(row, dict) and row.get("design_id") in source_ids
-    ]
-    matched_design_ids = {
-        str(row.get("design_id"))
-        for row in matched_designs
-        if row.get("design_id")
-    }
-    return {
-        "summary": {"status": "found" if claim is not None else "not_found", "claim_id": claim_id},
-        "claim": claim,
-        "assumption_checks": [
-            row for row in assumptions.get("checks", [])
-            if isinstance(row, dict) and row.get("claim_id") == claim_id
-        ],
-        "instrumentation_gaps": [
-            row for row in gaps.get("gaps", [])
-            if isinstance(row, dict) and row.get("candidate_id") in source_ids
-        ],
-        "support_assessments": [
-            row for row in support.get("assessments", [])
-            if isinstance(row, dict)
-            and (row.get("assessment_id") in source_ids or row.get("candidate_id") in source_ids)
-        ],
-        "matched_designs": matched_designs,
-        "negative_controls": [
-            row for row in negative.get("controls", [])
-            if isinstance(row, dict)
-            and (
-                row.get("control_id") in source_ids
-                or row.get("design_id") in source_ids
-                or row.get("design_id") in matched_design_ids
-            )
-        ],
-        "source_ids": sorted(str(item) for item in source_ids),
-    }
-
-
 def machine_assumption_checks(limit: int = 50, status: str | None = None, claim_id: str | None = None) -> dict[str, Any]:
     """Read assumption checks limiting or supporting machine attribution claims."""
     payload = _analysis_artifact("machine_assumption_checks.json")

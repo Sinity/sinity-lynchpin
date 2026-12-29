@@ -24,7 +24,6 @@ def test_apply_schema_creates_all_tables(tmp_path: Path) -> None:
         "commit_fact",
         "file_change_fact",
         "symbol_change",
-        "pr_review_row",
         "evidence_graph_build",
         "evidence_node",
         "evidence_edge",
@@ -42,7 +41,7 @@ def test_apply_schema_creates_all_tables(tmp_path: Path) -> None:
         "work_observation",
     }
     assert expected <= table_names
-    assert table_names.isdisjoint({"code_snapshot_run", "code_snapshot_slice"})
+    assert table_names.isdisjoint({"code_snapshot_run", "code_snapshot_slice", "pr_review_row"})
     assert {
         "project_day_correlation",
         "issue_closure_chain_walk",

@@ -25,40 +25,6 @@ class _Conn:
         return None
 
 
-def test_substrate_gap_draft_materializes_before_latest_selection(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = []
-
-    def fake_ensure_substrate_materialized_for_read(*, caller, window=None):
-        calls.append((caller, window))
-        return {"name": "evidence_graph_substrate", "status": "ready"}
-
-    monkeypatch.setattr(
-        "lynchpin.mcp.tools.health.ensure_substrate_materialized_for_read",
-        fake_ensure_substrate_materialized_for_read,
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.connection.substrate_path",
-        lambda: "fixture.duckdb",
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.connection.connect",
-        lambda *_args, **_kwargs: _Conn(),
-    )
-    monkeypatch.setattr(
-        "lynchpin.mcp.tools.health.latest_materialized_refresh_id",
-        lambda *_args, **_kwargs: None,
-    )
-
-    from lynchpin.mcp.tools.health import substrate_gap_draft
-
-    result = substrate_gap_draft()
-
-    assert calls == [("substrate_gap_draft", None)]
-    assert result["all_sources_healthy"] is True
-
-
 def test_substrate_confidence_matrix_materializes_only_for_default_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

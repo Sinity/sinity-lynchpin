@@ -162,28 +162,6 @@ def machine_scope_timeline(
     }
 
 
-def machine_day_report(
-    target_date: str,
-) -> dict[str, Any]:
-    """Detailed scope-unit report for a single calendar day.
-
-    Returns all agent sessions, build runs, and nix-build runs that were
-    active at any point during the day. Build/nix-build scopes are annotated
-    with their attributed agent (if unambiguous). Carryover scopes (started
-    previous day) are listed separately.
-
-    Useful for post-mortem: 'what ran on June 8 and why was IO so high?'
-
-    Args:
-        target_date: ISO date string (YYYY-MM-DD) for the day to inspect.
-    """
-    from lynchpin.analysis.machine.timeline import day_report
-
-    d = date.fromisoformat(target_date)
-    report = day_report(d)
-    return report.to_dict()
-
-
 def machine_hourly_heatmap(
     start: str | None = None,
     end: str | None = None,
