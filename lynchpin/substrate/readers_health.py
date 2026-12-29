@@ -7,7 +7,6 @@ connection must be obtained with read_only=True by the caller.
 
 from __future__ import annotations
 
-from datetime import date
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -45,18 +44,6 @@ def load_evidence_node_by_source(
         ORDER BY node_count DESC
         """,
         params,
-    ).fetchall()
-
-
-def load_source_status_map(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-) -> list[tuple[Any, ...]]:
-    """Return (source, status) pairs for a refresh_id."""
-    return conn.execute(
-        "SELECT source, status FROM substrate_source_status WHERE refresh_id = ?",
-        [refresh_id],
     ).fetchall()
 
 
@@ -156,35 +143,8 @@ def load_source_status_by_refresh(
     ).fetchall()
 
 
-
-
-def load_commits_by_month(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    start: date,
-    end: date,
-    project: str | None = None,
-) -> list[tuple[Any, ...]]:
-    """Return (year_month, commit_count) from project_day_correlation."""
-    sql = """
-        SELECT
-            strftime('%Y-%m', date) as year_month,
-            COUNT(*) as commit_count
-        FROM project_day_correlation
-        WHERE date >= ? AND date <= ?
-    """
-    params: list[Any] = [start, end]
-    if project:
-        sql += " AND project = ?"
-        params.append(project)
-    sql += " GROUP BY year_month ORDER BY year_month"
-    return conn.execute(sql, params).fetchall()
-
-
 __all__ = [
     "load_evidence_node_by_source",
-    "load_source_status_map",
     "load_ordered_refresh_ids",
     "load_source_status_by_refresh",
-    "load_commits_by_month",
 ]

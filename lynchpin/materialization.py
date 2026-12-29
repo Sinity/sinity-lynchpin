@@ -137,7 +137,6 @@ from .materializers.production import (
     materializer_execution_waves,
     plan_materializations,
     run_materialization_plan,
-    run_materializer_by_name,
 )
 
 __all__ = [
@@ -146,7 +145,6 @@ __all__ = [
     "materializer_execution_waves",
     "plan_materializations",
     "run_materialization_plan",
-    "run_materializer_by_name",
 ]
 from .sources.personal_signals import (
     personal_daily_signals_manifest_path,
@@ -1486,24 +1484,6 @@ def _product_with_manifest_exists(product: Path, manifest: Path) -> bool:
     return product.exists() and _manifest_valid(manifest)
 
 
-def materialized_window_overlaps(
-    source: str,
-    *,
-    start: date,
-    end: date,
-    cfg: LynchpinConfig | None = None,
-) -> bool:
-    """Return whether a materialized source has known coverage overlapping a window.
-
-    Unknown source names and products without known date bounds fail closed. That
-    keeps query-time graph/promotion code from treating an absent manifest field
-    as permission to hydrate an entire historical source.
-    """
-    rows = {row.name: row for row in audit_materialization(cfg=cfg)}
-    row = rows[source]
-    return materialized_dataset_overlaps(row, start=start, end=end)
-
-
 def materialized_dataset_overlaps(
     row: MaterializedDataset,
     *,
@@ -1612,10 +1592,6 @@ def materialized_dataset_coverage(
             else _coverage_interpretation(collection_model, relation)
         ),
     }
-
-
-def _date_bounds_overlap(first: date, last: date, *, start: date, end: date) -> bool:
-    return first < end and last >= start
 
 
 def _requested_day_count(start: date | None, end: date | None) -> int | None:
@@ -3564,27 +3540,6 @@ def _missing_dataset(
     )
 
 
-def _scan_webhistory_ndjson(path: Path) -> tuple[int, date | None, date | None]:
-    row_count = 0
-    first: date | None = None
-    last: date | None = None
-    with path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            row_count += 1
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            stamp = _date_from_iso(payload.get("iso_time") or payload.get("time") or payload.get("date"))
-            if stamp is None:
-                continue
-            first = stamp if first is None or stamp < first else first
-            last = stamp if last is None or stamp > last else last
-    return row_count, first, last
-
-
 def _jsonl_file_bounds(path: Path) -> tuple[int | None, date | None, date | None]:
     if not path.exists():
         return None, None, None
@@ -3852,32 +3807,6 @@ def _csv_count(path: Path) -> int | None:
         return None
 
 
-def _sqlite_count(path: Path, table: str) -> int | None:
-    try:
-        with sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True) as conn:
-            row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
-    except sqlite3.Error:
-        return None
-    return int(row[0]) if row else None
-
-
-def _duck_substrate_status(
-    path: Path,
-) -> tuple[int | None, tuple[int, int] | None, tuple[str, str | None] | None, int | None]:
-    if not path.exists():
-        return None, None, None, None
-    try:
-        import duckdb
-
-        conn = duckdb.connect(str(path), read_only=True)
-        try:
-            return _duck_substrate_status_connection(conn)
-        finally:
-            conn.close()
-    except Exception:
-        return None, None, None, None
-
-
 def _duck_substrate_status_connection(
     conn: Any,
 ) -> tuple[int | None, tuple[int, int] | None, tuple[str, str | None] | None, int | None]:
@@ -3887,13 +3816,6 @@ def _duck_substrate_status_connection(
         _duck_latest_source_status(conn, "evidence_graph"),
         _duck_successful_promotion_count(conn),
     )
-
-
-def _duck_evidence_graph_status(
-    path: Path,
-) -> tuple[int | None, tuple[int, int] | None, tuple[str, str | None] | None]:
-    builds, latest_build_counts, latest_status, _promotion_count = _duck_substrate_status(path)
-    return builds, latest_build_counts, latest_status
 
 
 def _duck_scalar_count(conn: Any, table: str) -> int | None:

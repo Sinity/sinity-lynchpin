@@ -1117,10 +1117,7 @@ def load_machine_metric_series_by_context(
     Each (logical) day is split by **software_revision** (the NixOS generation
     active at each sample, resolved with an ASOF join: greatest
     ``activated_at <= observed_at``) and **hardware_regime** (GPU PCIe link
-    gen/width). This is the set-based companion to
-    ``analysis.machine.context_spine.resolve_machine_context`` and answers the
-    Phase-1 question "show this metric series segmented by generation /
-    hardware-regime". Generation is ``NULL`` for samples that predate any
+    gen/width). Generation is ``NULL`` for samples that predate any
     activation record (honest: missing generation telemetry, never imputed).
 
     Returns (day, generation, sinnix_revision, gpu_pcie_gen, gpu_pcie_width,
@@ -1528,33 +1525,6 @@ def load_borg_drill_summary(
     ).fetchone()
 
 
-def load_sinnix_generation_rows(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    limit: int = 50,
-    host: str | None = None,
-) -> list[tuple[Any, ...]]:
-    """Return sinnix_generation rows ordered by activated_at DESC.
-
-    Returns (host, generation, activated_at, store_path, sinnix_revision,
-    nixos_label) tuples.
-    """
-    where = ""
-    params: list[Any] = []
-    if host:
-        where = "WHERE host = ?"
-        params.append(host)
-    sql = f"""
-        SELECT host, generation, activated_at, store_path, sinnix_revision, nixos_label
-        FROM sinnix_generation
-        {where}
-        ORDER BY activated_at DESC
-        LIMIT ?
-    """
-    params.append(max(int(limit), 0))
-    return conn.execute(sql, params).fetchall()
-
-
 def load_bufferbloat_daily(
     conn: "duckdb.DuckDBPyConnection",
     *,
@@ -1913,7 +1883,6 @@ __all__ = [
     "load_machine_promotion_freshness",
     "load_machine_service_state_summary",
     "load_machine_service_states",
-    "load_sinnix_generation_rows",
     "MACHINE_PROMOTION_FRESHNESS_TABLES",
     "promote_machine_experiment_runs",
     "promote_machine_gpu_samples",

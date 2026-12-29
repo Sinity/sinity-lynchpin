@@ -668,22 +668,10 @@ def run_materialization_plan(
     return sorted(ran, key=lambda step: step.product)
 
 
-def run_materializer_by_name(name: str) -> dict[str, Any]:
-    specs = PRODUCT_CATALOG
-    if name not in specs:
-        from ..core.errors import MaterializationError
-
-        raise MaterializationError(name, reason="no transparent materializer is defined for this contract")
-    step = _step(specs[name], row=type("Status", (), {"status": "pending"})(), action="materialize", reason="direct materializer invocation", window=None)
-    ran = run_materialization_plan((step,))
-    return {"status": "materialized", "product": name} if ran else {"status": "failed", "product": name}
-
-
 __all__ = [
     "ensure_materialized",
     "materializer_dependency_model",
     "materializer_execution_waves",
     "plan_materializations",
     "run_materialization_plan",
-    "run_materializer_by_name",
 ]

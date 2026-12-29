@@ -424,11 +424,6 @@ def test_webhistory_audit_uses_manifest_logical_bounds_without_scan(monkeypatch,
     )
 
     monkeypatch.setattr(materialization, "full_history_manifest_path", lambda _output: manifest)
-    monkeypatch.setattr(
-        materialization,
-        "_scan_webhistory_ndjson",
-        lambda _path: (_ for _ in ()).throw(AssertionError("webhistory audit should trust manifest bounds")),
-    )
 
     row = materialization._webhistory_dataset(cfg)
 
@@ -516,11 +511,6 @@ def test_webhistory_audit_missing_manifest_bounds_does_not_scan(monkeypatch, tmp
     )
 
     monkeypatch.setattr(materialization, "full_history_manifest_path", lambda _output: manifest)
-    monkeypatch.setattr(
-        materialization,
-        "_scan_webhistory_ndjson",
-        lambda _path: (_ for _ in ()).throw(AssertionError("webhistory audit should not scan missing bounds")),
-    )
 
     row = materialization._webhistory_dataset(cfg)
 
@@ -1335,7 +1325,7 @@ def test_materialized_dataset_json_carries_contract_status_semantics(tmp_path) -
     assert payload["coverage"]["relation"] == "unavailable"
 
 
-def test_materialized_window_overlaps_uses_known_bounds(monkeypatch) -> None:
+def test_materialized_dataset_overlaps_uses_known_bounds() -> None:
     from lynchpin import materialization
 
     rows = [
@@ -1366,16 +1356,15 @@ def test_materialized_window_overlaps_uses_known_bounds(monkeypatch) -> None:
             reason="ready",
         ),
     ]
-    monkeypatch.setattr(materialization, "audit_materialization", lambda cfg=None: rows)
 
-    assert materialization.materialized_window_overlaps(
-        "example", start=date(2020, 1, 15), end=date(2020, 1, 16)
+    assert materialization.materialized_dataset_overlaps(
+        rows[0], start=date(2020, 1, 15), end=date(2020, 1, 16)
     )
-    assert not materialization.materialized_window_overlaps(
-        "example", start=date(2020, 2, 1), end=date(2020, 2, 2)
+    assert not materialization.materialized_dataset_overlaps(
+        rows[0], start=date(2020, 2, 1), end=date(2020, 2, 2)
     )
-    assert not materialization.materialized_window_overlaps(
-        "unknown_bounds", start=date(2020, 1, 1), end=date(2020, 1, 2)
+    assert not materialization.materialized_dataset_overlaps(
+        rows[1], start=date(2020, 1, 1), end=date(2020, 1, 2)
     )
 
 
@@ -3565,7 +3554,7 @@ def test_substrate_materialization_snapshot_is_cheap_status(tmp_path) -> None:
 def test_duck_evidence_graph_status_reads_build_and_source_status_once(tmp_path) -> None:
     import duckdb
 
-    from lynchpin.materialization import _duck_evidence_graph_status
+    from lynchpin.materialization import _duck_substrate_status_connection
 
     path = tmp_path / "substrate.duckdb"
     conn = duckdb.connect(str(path))
@@ -3605,10 +3594,9 @@ def test_duck_evidence_graph_status_reads_build_and_source_status_once(tmp_path)
               ('new', 'evidence_graph', 'ok', NULL, TIMESTAMP '2026-06-05 00:00:00')
             """
         )
+        builds, latest_build_counts, latest_status, _ = _duck_substrate_status_connection(conn)
     finally:
         conn.close()
-
-    builds, latest_build_counts, latest_status = _duck_evidence_graph_status(path)
 
     assert builds == 2
     assert latest_build_counts == (12, 14)
@@ -3618,7 +3606,7 @@ def test_duck_evidence_graph_status_reads_build_and_source_status_once(tmp_path)
 def test_duck_evidence_graph_status_tolerates_missing_build_table(tmp_path) -> None:
     import duckdb
 
-    from lynchpin.materialization import _duck_evidence_graph_status
+    from lynchpin.materialization import _duck_substrate_status_connection
 
     path = tmp_path / "substrate.duckdb"
     conn = duckdb.connect(str(path))
@@ -3640,10 +3628,9 @@ def test_duck_evidence_graph_status_tolerates_missing_build_table(tmp_path) -> N
               ('rid-empty', 'evidence_graph', 'empty', 'no nodes', TIMESTAMP '2026-06-05 00:00:00')
             """
         )
+        builds, latest_build_counts, latest_status, _ = _duck_substrate_status_connection(conn)
     finally:
         conn.close()
-
-    builds, latest_build_counts, latest_status = _duck_evidence_graph_status(path)
 
     assert builds is None
     assert latest_build_counts is None
@@ -3721,7 +3708,7 @@ def test_substrate_dataset_uses_current_status_manifest(tmp_path, monkeypatch) -
     monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: path)
     monkeypatch.setattr(
         materialization,
-        "_duck_substrate_status",
+        "_duck_substrate_status_connection",
         lambda _: (_ for _ in ()).throw(AssertionError("status should come from manifest")),
     )
 

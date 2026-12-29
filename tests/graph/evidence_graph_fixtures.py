@@ -56,12 +56,6 @@ def _mock_empty_sources(monkeypatch, tmp_path):
     monkeypatch.setattr(f"{system}.add_temporal_signals", lambda nodes, **kwargs: None)
     monkeypatch.setattr(f"{system}.add_readiness", lambda nodes, **kwargs: None)
     monkeypatch.setattr(f"{system}.add_health", lambda nodes, **kwargs: None)
-    # Skip personal-product emitters (activity_content_day, irc, arbtt, etc.) —
-    # tests that exercise them mock materialized_window_overlaps explicitly.
-    monkeypatch.setattr(
-        "lynchpin.materialization.materialized_window_overlaps",
-        lambda *args, **kwargs: False,
-    )
     monkeypatch.setattr(
         "lynchpin.materialization.ensure_materialized",
         lambda *args, **kwargs: _ReadyMaterialization(),

@@ -1649,10 +1649,6 @@ def bootstrap_candidate_generation(
         yield generation
 
 
-def _quarantine_suffix() -> str:
-    return datetime.now().astimezone().strftime(".corrupt-%Y%m%dT%H%M%S%z")
-
-
 def rebuild_corrupt_substrate(
     canonical: Path | str | None = None,
 ) -> Path:
@@ -1816,13 +1812,6 @@ def serving_generation(path: Path | str | None = None) -> Iterator[ServingGenera
             )
         finally:
             conn.close()
-
-
-def reset_substrate(path: Path | str | None = None) -> None:
-    """Delete the substrate file. Used by tests and on schema-version bump."""
-    target = _substrate_path_value(path)
-    if target.exists():
-        target.unlink()
 
 
 def apply_schema(conn: "duckdb.DuckDBPyConnection") -> None:
@@ -1996,126 +1985,3 @@ def _apply_schema_in_transaction(conn: "duckdb.DuckDBPyConnection") -> None:
         "ADD COLUMN IF NOT EXISTS allocator_json JSON"
     )
     ensure_views(conn)
-
-
-def prune_commit_history(
-    keep_latest_n: int = 1, dry_run: bool = True, path: Path | str | None = None
-) -> dict[str, int]:
-    """Remove stale refresh_ids from commit_fact and related tables.
-
-    Identifies refresh_ids in commit_fact ordered by materialized_at desc,
-    keeps the latest N (default 1), and deletes rows for older ones from:
-    - commit_fact
-    - file_change_fact (if exists)
-    - symbol_change (if exists)
-
-    Parameters:
-        keep_latest_n: Number of most recent refresh_ids to preserve (default 1).
-        dry_run: If True (default), return counts without deleting. If False, perform deletion.
-        path: Optional substrate path. If None, uses substrate_path().
-
-    Returns:
-        Dictionary with deleted row counts per table:
-        {
-            "commit_fact": int,
-            "file_change_fact": int,
-            "symbol_change": int,
-            "refresh_ids_deleted": [str, ...],
-            "refresh_ids_kept": [str, ...],
-        }
-    """
-    target = _substrate_path_value(path)
-    read_only = dry_run  # Use read_only for dry_run mode
-
-    with connect(target, read_only=read_only) as conn:
-        # Get all distinct refresh_ids from commit_fact, ordered by materialized_at DESC
-        refresh_ids_result = conn.execute(
-            """
-            SELECT DISTINCT refresh_id, MAX(materialized_at) as latest
-            FROM commit_fact
-            WHERE refresh_id IS NOT NULL
-            GROUP BY refresh_id
-            ORDER BY latest DESC
-            """
-        ).fetchall()
-
-        if not refresh_ids_result:
-            # No refresh_ids to prune
-            return {
-                "commit_fact": 0,
-                "file_change_fact": 0,
-                "symbol_change": 0,
-                "refresh_ids_deleted": [],
-                "refresh_ids_kept": [],
-                "dry_run": dry_run,
-                "message": "No refresh_ids found in commit_fact",
-            }
-
-        all_refresh_ids = [row[0] for row in refresh_ids_result]
-        refresh_ids_to_keep = all_refresh_ids[:keep_latest_n]
-        refresh_ids_to_delete = all_refresh_ids[keep_latest_n:]
-
-        if not refresh_ids_to_delete:
-            # Nothing to delete
-            return {
-                "commit_fact": 0,
-                "file_change_fact": 0,
-                "symbol_change": 0,
-                "refresh_ids_deleted": [],
-                "refresh_ids_kept": refresh_ids_to_keep,
-                "dry_run": dry_run,
-                "message": f"No stale refresh_ids (keeping latest {keep_latest_n})",
-            }
-
-        counts = {
-            "commit_fact": 0,
-            "file_change_fact": 0,
-            "symbol_change": 0,
-        }
-
-        if not dry_run:
-            # Perform actual deletion
-            for table in ["commit_fact", "file_change_fact", "symbol_change"]:
-                # Check if table exists
-                exists = conn.execute(
-                    f"SELECT COUNT(*) FROM information_schema.tables WHERE table_name = '{table}'"
-                ).fetchone()
-                if not exists or exists[0] == 0:
-                    continue
-
-                # Delete rows for old refresh_ids - count them first, then delete
-                placeholders = ", ".join("?" * len(refresh_ids_to_delete))
-                count_before = conn.execute(
-                    f"SELECT COUNT(*) FROM {table} WHERE refresh_id IN ({placeholders})",
-                    refresh_ids_to_delete,
-                ).fetchone()[0]
-
-                conn.execute(
-                    f"DELETE FROM {table} WHERE refresh_id IN ({placeholders})",
-                    refresh_ids_to_delete,
-                )
-                counts[table] = count_before
-        else:
-            # Dry run: count rows that WOULD be deleted
-            for table in ["commit_fact", "file_change_fact", "symbol_change"]:
-                # Check if table exists
-                exists = conn.execute(
-                    f"SELECT COUNT(*) FROM information_schema.tables WHERE table_name = '{table}'"
-                ).fetchone()
-                if not exists or exists[0] == 0:
-                    continue
-
-                # Count rows for old refresh_ids
-                placeholders = ", ".join("?" * len(refresh_ids_to_delete))
-                result = conn.execute(
-                    f"SELECT COUNT(*) FROM {table} WHERE refresh_id IN ({placeholders})",
-                    refresh_ids_to_delete,
-                ).fetchone()
-                counts[table] = result[0] if result else 0
-
-    return {
-        **counts,
-        "refresh_ids_deleted": refresh_ids_to_delete,
-        "refresh_ids_kept": refresh_ids_to_keep,
-        "dry_run": dry_run,
-    }
