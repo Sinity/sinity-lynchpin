@@ -214,12 +214,12 @@ def test_promote_operator_day_source_status_enables_best_refresh_id(tmp_path):
     assert found == "op-test"
 
 
-def test_operator_day_legacy_full_partition_and_lag_readers(tmp_path):
+def test_operator_day_legacy_full_partition(tmp_path):
     import pytest
     from lynchpin.analysis.operator_daily import OperatorDay
     from lynchpin.substrate.connection import apply_schema, connect
     from lynchpin.substrate.personal import promote_operator_day_rows, load_operator_day_rows
-    from lynchpin.substrate.readers_signals import load_operator_day_lag_correlation, load_operator_day_window
+    from lynchpin.substrate.readers_signals import load_operator_day_window
     with connect(tmp_path / "legacy.duckdb") as conn:
         apply_schema(conn)
         promote_operator_day_rows(conn, refresh_id="legacy", rows=[
@@ -230,11 +230,6 @@ def test_operator_day_legacy_full_partition_and_lag_readers(tmp_path):
         conn.execute("DELETE FROM substrate_product_lineage WHERE product='operator_day'")
         assert len(load_operator_day_rows(conn, refresh_id="legacy")) == 3
         assert load_operator_day_window(conn, refresh_id="legacy") == (date(2026, 1, 1), date(2026, 1, 3), 3)
-        positive, n = load_operator_day_lag_correlation(conn, refresh_id="legacy", metric_a="git_commits", metric_b="spotify_hours", lag=1)
-        assert positive == pytest.approx(1)
-        assert n == 2  # genuine zero remains a pair; absent spotify stays NULL
-        assert load_operator_day_lag_correlation(conn, refresh_id="legacy", metric_a="git_commits", metric_b="spotify_hours", lag=-1)[1] == 1
-        assert load_operator_day_lag_correlation(conn, refresh_id="missing", metric_a="git_commits", metric_b="spotify_hours", lag=0) == (None, 0)
         with pytest.raises(ValueError, match="lineage"):
             promote_operator_day_rows(conn, refresh_id="new", rows=[], previous_refresh_id="legacy", replacement_start=date(2026, 1, 2), replacement_end=date(2026, 1, 4))
 
@@ -321,7 +316,6 @@ def test_operator_day_reader_separates_unknown_from_zero(tmp_path):
     from lynchpin.analysis.operator_daily import OperatorDay, carry_failed_sources
     from lynchpin.substrate.connection import apply_schema, connect
     from lynchpin.substrate.personal import load_operator_day_rows, promote_operator_day_rows
-    from lynchpin.substrate.readers_signals import load_operator_day_lag_correlation
 
     first = date(2026, 5, 1)
     rows = [
@@ -333,8 +327,6 @@ def test_operator_day_reader_separates_unknown_from_zero(tmp_path):
         apply_schema(conn)
         promote_operator_day_rows(conn, refresh_id="r1", rows=rows)
         got = load_operator_day_rows(conn, refresh_id="r1", columns=["git_commits", "keylog_keypresses"])
-        correlation = load_operator_day_lag_correlation(
-            conn, refresh_id="r1", metric_a="git_commits", metric_b="keylog_keypresses", lag=0)
         predecessor = load_operator_day_rows(conn, refresh_id="r1")
         rebuilt = [OperatorDay(date=row.date) for row in rows]
         carry_failed_sources(rebuilt, ["keylog"], predecessor)
@@ -342,5 +334,4 @@ def test_operator_day_reader_separates_unknown_from_zero(tmp_path):
         assert promote_operator_day_rows(conn, refresh_id="r2", rows=rebuilt) == 4
     assert got[0] == {"git_commits": 0, "keylog_keypresses": None}
     assert got[1] == {"git_commits": 1, "keylog_keypresses": 10}
-    assert correlation[1] == 3
     assert [row.has_source("keylog") for row in rebuilt] == [False, True, True, True]

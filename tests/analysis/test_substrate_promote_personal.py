@@ -315,7 +315,7 @@ def test_operator_day_incremental_promoter_reads_tail_and_retains_predecessor(mo
     from lynchpin.analysis.operator_daily import OperatorDay
     from lynchpin.substrate.connection import apply_schema, connect
     from lynchpin.substrate.personal import promote_operator_day_rows, load_operator_day_rows
-    from lynchpin.substrate.readers_signals import load_operator_day_window, load_operator_day_lag_correlation
+    from lynchpin.substrate.readers_signals import load_operator_day_window
 
     calls = []
     start, end = date(2026, 10, 8), date(2026, 10, 16)
@@ -345,9 +345,6 @@ def test_operator_day_incremental_promoter_reads_tail_and_retains_predecessor(mo
         assert [r["date"] for r in rows] == expected
         assert conn.execute("SELECT status,row_count FROM substrate_source_status WHERE refresh_id='tail' AND source='operator_day'").fetchone() == ("ok", len(expected))
         assert load_operator_day_window(conn, refresh_id="tail") == (expected[0], expected[-1], len(expected))
-        correlation, n = load_operator_day_lag_correlation(conn, refresh_id="tail", metric_a="git_commits", metric_b="web_visits", lag=0)
-        assert n == len(expected)
-        assert correlation == pytest.approx(1)
         if not empty_tail:
             assert rows[1]["spotify_hours"] is None
             assert rows[1]["sources_present"] == ["git"]

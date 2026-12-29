@@ -439,7 +439,6 @@ def test_logical_index_rebuild_seed_preserves_verified_rows(
                 ).fetchall()
             }
             assert views == {
-                "issue_closure_chain_walk",
                 "project_day_correlation",
             }
             assert conn.execute("SELECT count(*) FROM duckdb_sequences()").fetchone() == (0,)

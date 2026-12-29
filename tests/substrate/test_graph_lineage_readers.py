@@ -76,11 +76,9 @@ def _edge(conn, refresh_id: str, source_id: str, target_id: str, relation: str) 
 def test_graph_readers_use_complete_overlay_and_shadow_replacements(tmp_path) -> None:
     from lynchpin.substrate.connection import apply_schema, connect
     from lynchpin.substrate.derived import (
-        load_issue_closure_chain_walks,
         load_project_day_correlations,
     )
     from lynchpin.substrate.graph import load_evidence_graph_boundary_nodes
-    from lynchpin.substrate.readers_signals import load_source_co_occurrence
     from lynchpin.substrate.readers_velocity import load_velocity_series
 
     with connect(tmp_path / "graph.duckdb") as conn:
@@ -111,11 +109,6 @@ def test_graph_readers_use_complete_overlay_and_shadow_replacements(tmp_path) ->
         _node(conn, "r1", "target", "commit", TAIL)
         _edge(conn, "r1", "issue", "target", "references")
 
-        cooccurrence = load_source_co_occurrence(conn, refresh_id="r1")
-        assert any(
-            row[0:2] == ("git", "raw_log") and row[2] == 3 for row in cooccurrence
-        )
-
         boundary = load_evidence_graph_boundary_nodes(
             conn, refresh_id="r1", tail_start=TAIL, lookback_days=10
         )
@@ -136,11 +129,6 @@ def test_graph_readers_use_complete_overlay_and_shadow_replacements(tmp_path) ->
         correlation_days = {(row.date, row.commit_count) for row in correlations}
         assert date(2026, 5, 1) in {day for day, _ in correlation_days}
         assert (TAIL, 1) in correlation_days
-
-        walks = load_issue_closure_chain_walks(conn, refresh_id="r1")
-        issue_walk = next(row for row in walks if row.root_id == "issue")
-        assert issue_walk.reachable_node_ids == ("issue", "target")
-        assert issue_walk.chain_depth == 1
 
         velocity = load_velocity_series(conn, refresh_id="r1")
         assert any(row[1] == date(2026, 5, 1) for row in velocity)

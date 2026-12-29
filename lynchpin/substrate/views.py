@@ -88,66 +88,6 @@ VIEW_DEFINITIONS: dict[str, str] = {
         WHERE project IS NOT NULL AND date IS NOT NULL
         GROUP BY refresh_id, project, date
     """,
-
-    # ------------------------------------------------------------------
-    # issue_closure_chain_walk  (Arc 2.5)
-    #
-    # Recursive CTE walking 'references' and 'mentions_project' edges from
-    # github_issue anchor nodes.  Surfaces chain structure for downstream
-    # classification by graph/issue_closure_chain.py.
-    #
-    # Depth cap at 5: covers issue → PR → commit → issue (4 hops) plus
-    # headroom.  Intentional defensive measure against reference cycles —
-    # the cycle itself is still visible in reachable_node_ids; only
-    # infinite traversal is prevented.
-    # ------------------------------------------------------------------
-    "issue_closure_chain_walk": """
-        CREATE OR REPLACE VIEW issue_closure_chain_walk AS
-        WITH RECURSIVE refs AS (
-            -- Anchor: every github_issue node is a chain root
-            SELECT
-                n.refresh_id,
-                n.id                                                AS root_id,
-                n.id                                                AS reachable_id,
-                n.project                                           AS project,
-                COALESCE(
-                    json_extract_string(n.payload, '$.number'),
-                    CAST(json_extract(n.payload, '$.number') AS VARCHAR)
-                )                                                   AS issue_number,
-                0                                                   AS depth
-            FROM evidence_node n
-            WHERE n.kind = 'github_issue'
-               OR (n.kind = 'github_ref'
-                   AND json_extract_string(n.payload, '$.kind') = 'issue')
-
-            UNION ALL
-
-            -- Follow references edges, capped at depth 5 (defensive against cycles)
-            SELECT
-                r.refresh_id,
-                r.root_id,
-                e.target_id        AS reachable_id,
-                r.project,
-                r.issue_number,
-                r.depth + 1
-            FROM refs r
-            JOIN evidence_edge e
-              ON e.refresh_id = r.refresh_id
-             AND e.source_id  = r.reachable_id
-             AND e.relation IN ('references', 'mentions_project')
-            WHERE r.depth < 5
-        )
-        SELECT
-            refresh_id,
-            root_id,
-            project,
-            issue_number,
-            ARRAY_AGG(DISTINCT reachable_id ORDER BY reachable_id) AS reachable_node_ids,
-            MAX(depth)                                              AS chain_depth,
-            COUNT(DISTINCT reachable_id)                            AS reachable_count
-        FROM refs
-        GROUP BY refresh_id, root_id, project, issue_number
-    """,
 }
 
 

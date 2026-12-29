@@ -6,51 +6,11 @@ the SQL in the typed reader layer. All functions are SELECT-only.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import duckdb
-
-
-# ── source_correlation ────────────────────────────────────────────────────────
-
-
-def load_source_co_occurrence(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-) -> list[tuple[Any, ...]]:
-    """Return (source_a, source_b, co_occurring_days) cross-source co-occurrence rows."""
-    from lynchpin.substrate.graph import _logical_graph_relation
-
-    relation, params = _logical_graph_relation(
-        conn,
-        refresh_id=refresh_id,
-        table="evidence_node",
-        columns=("id", "source", "project", "date"),
-        key_columns=("id",),
-    )
-    return conn.execute(
-        f"""
-        WITH source_days AS (
-            SELECT DISTINCT source, project, date
-            FROM {relation}
-            WHERE project IS NOT NULL
-        )
-        SELECT a.source AS source_a, b.source AS source_b,
-               COUNT(*) AS co_occurring_days
-        FROM source_days a
-        JOIN source_days b ON a.project=b.project AND a.date=b.date AND a.source<b.source
-        GROUP BY a.source, b.source
-        HAVING COUNT(*) >= 3
-        ORDER BY co_occurring_days DESC
-        """,
-        params,
-    ).fetchall()
-
-
-# ── operator_day_correlation ──────────────────────────────────────────────────
 
 
 def load_operator_day_window(
@@ -64,34 +24,6 @@ def load_operator_day_window(
     rows = load_operator_day_rows(conn, refresh_id=refresh_id, columns=["date"])
     dates = [row["date"] for row in rows]
     return min(dates) if dates else None, max(dates) if dates else None, len(dates)
-
-
-def load_operator_day_lag_correlation(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-    metric_a: str,
-    metric_b: str,
-    lag: int,
-) -> tuple[Any, ...] | None:
-    """Return (pearson_r, n) for a specific lag between two operator_day metrics."""
-    from .personal import load_operator_day_rows
-
-    # Resolve the same dated product as row readers, including predecessor
-    # dates and empty replacement windows. DuckDB retains Pearson semantics.
-    rows = load_operator_day_rows(
-        conn, refresh_id=refresh_id, columns=["date", metric_a, metric_b],
-    )
-    by_date = {row["date"]: row for row in rows}
-    pairs = []
-    for row in rows:
-        other = by_date.get(row["date"] + timedelta(days=lag))
-        if other is not None and row[metric_a] is not None and other[metric_b] is not None:
-            pairs.append((other[metric_b], row[metric_a]))
-    return conn.execute(
-        "SELECT corr(b, a), COUNT(*) FROM (SELECT unnest(?::DOUBLE[]) AS b, unnest(?::DOUBLE[]) AS a)",
-        [[pair[0] for pair in pairs], [pair[1] for pair in pairs]],
-    ).fetchone()
 
 
 # ── operator_rhythm (personal.py) ─────────────────────────────────────────────
@@ -205,9 +137,7 @@ def load_activity_title_usage_by_dimension(
 
 __all__ = [
     "ACTIVITY_TITLE_DIMENSIONS",
-    "load_source_co_occurrence",
     "load_operator_day_window",
-    "load_operator_day_lag_correlation",
     "load_commit_timestamps_in_range",
     "load_pressure_timestamps_in_range",
     "load_activity_title_usage_by_dimension",
