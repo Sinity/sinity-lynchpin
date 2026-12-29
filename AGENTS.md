@@ -77,7 +77,7 @@ lynchpin/substrate/     coherent DuckDB refreshes and stable readers
         └──────────────► lynchpin/analysis/   deterministic analyses
                                       │
                                       ▼
-                           CLI and eight-tool MCP contract
+                           CLI and seven-tool MCP contract
 ```
 
 Key ownership boundaries:
@@ -169,7 +169,7 @@ When changing a contract:
 - graph/analysis change → check provenance, weak-evidence behavior, refresh
   selection, and generated-artifact location;
 - MCP change → update the internal action implementation, public registry
-  metadata, contract tests, and the eight-tool self-check together.
+  metadata, contract tests, and the seven-tool self-check together.
 
 Generated products belong under the configured derived root or ignored
 `.lynchpin/` state. Do not commit generated personal analyses, local caches,
@@ -182,7 +182,7 @@ substrate databases, operation receipts, or scratch packets.
 | External overview and quick start | `README.md` |
 | Layer boundaries and lifecycle | `docs/architecture.md` |
 | Source roles and families | `docs/reference/data-sources.md` |
-| Machine/performance evidence | `docs/reference/observability-model.md` |
+| Machine telemetry | `docs/reference/observability-model.md` |
 | Polylogue ownership boundary | `docs/lynchpin-polylogue-boundary.md` |
 | Canonical analysis rules | `lynchpin/analysis/METHODOLOGY.md` |
 

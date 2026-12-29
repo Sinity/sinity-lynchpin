@@ -12,8 +12,6 @@ from lynchpin.core.errors import SourceUnavailableError
 
 import gc
 from collections.abc import Callable
-from dataclasses import replace
-import json
 import logging
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -21,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from lynchpin.substrate.source_status import (
+    MACHINE_SOURCE_IDS,
     SOURCE_MACHINE,
-    SOURCE_MACHINE_EXPERIMENTS,
     SOURCE_MACHINE_GPU,
     SOURCE_MACHINE_NETWORK,
     SOURCE_MACHINE_CGROUP_MEMORY,
@@ -47,7 +45,6 @@ _MACHINE_STAGE_NAMES = {
     SOURCE_MACHINE_PROCESS_MEMORY: "promote_machine_process_memory_sample",
     SOURCE_MACHINE_CGROUP_MEMORY: "promote_machine_cgroup_memory_sample",
     SOURCE_MACHINE_KILL_EVENT: "promote_machine_kill_event",
-    SOURCE_MACHINE_EXPERIMENTS: "promote_machine_experiments",
 }
 
 
@@ -245,17 +242,7 @@ def promote_machine_tables(
     full_repromote: bool = False,
     recovered_tables: frozenset[str] = frozenset(),
 ) -> None:
-    if not selection.includes(*(
-        SOURCE_MACHINE,
-        SOURCE_MACHINE_GPU,
-        SOURCE_MACHINE_NETWORK,
-        SOURCE_MACHINE_CGROUP_MEMORY,
-        SOURCE_MACHINE_KILL_EVENT,
-        SOURCE_MACHINE_PROCESS_IO_DELTA,
-        SOURCE_MACHINE_PROCESS_MEMORY,
-        SOURCE_MACHINE_SERVICE_STATE,
-        SOURCE_MACHINE_EXPERIMENTS,
-    )):
+    if not selection.includes(*MACHINE_SOURCE_IDS):
         return
 
     # ── fast path: DuckDB SQLite ATTACH — every sqlite-backed machine table ──
@@ -311,22 +298,6 @@ def promote_machine_tables(
             window_start=window_start,
             window_end=window_end,
             fn=lambda: _promote_machine_slow(
-                conn, refresh_id, window_start, window_end, counts, selection
-            ),
-        )
-
-    # Experiments are not a sqlite source (they are files under the machine
-    # host root), so they run on both paths as their own durable stage.
-    if selection.includes(SOURCE_MACHINE_EXPERIMENTS):
-        _run_machine_stage(
-            conn,
-            refresh_id=refresh_id,
-            stage=_MACHINE_STAGE_NAMES[SOURCE_MACHINE_EXPERIMENTS],
-            source=SOURCE_MACHINE_EXPERIMENTS,
-            counts=counts,
-            window_start=window_start,
-            window_end=window_end,
-            fn=lambda: _promote_experiments(
                 conn, refresh_id, window_start, window_end, counts, selection
             ),
         )
@@ -888,98 +859,3 @@ def _promote_machine_slow(
             window_end=window_end,
             fn=promote_table,
         )
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Machine experiments (small volume — Python path is fine)
-# ══════════════════════════════════════════════════════════════════════════════
-
-
-def _promote_experiments(
-    conn: Any,
-    refresh_id: str,
-    window_start: date,
-    window_end: date,
-    counts: dict[str, int],
-    selection: SourceSelection,
-) -> None:
-    if not selection.includes(SOURCE_MACHINE_EXPERIMENTS):
-        return
-
-    from lynchpin.sources.machine_experiments import experiment_root, experiment_runs
-    from lynchpin.substrate.machine import promote_machine_experiment_runs
-
-    exp_root = experiment_root()
-    runs = _validated_experiment_runs(
-        experiment_runs(start=window_start, end=window_end)
-    )
-    run_count = promote_machine_experiment_runs(conn, refresh_id=refresh_id, runs=runs)
-    counts["machine_experiment_runs"] = run_count
-    exp_reason: str | None
-    if run_count:
-        status, exp_reason = "ok", None
-    elif exp_root.exists():
-        status, exp_reason = "empty", "no machine experiment manifests in window"
-    else:
-        status, exp_reason = "unavailable", f"machine experiment root not found at {exp_root}"
-    record_source_status(
-        conn, refresh_id=refresh_id, source=SOURCE_MACHINE_EXPERIMENTS,
-        status=status, reason=exp_reason, row_count=run_count,
-        window_start=window_start, window_end=window_end,
-    )
-
-
-def _validated_experiment_runs(runs: Any) -> list[Any]:
-    from lynchpin.analysis.machine.controlled_benchmarks import (
-        validate_executed_benchmark_manifest,
-    )
-
-    validated = []
-    for run in runs:
-        try:
-            payload = json.loads(run.manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            validated.append(
-                replace(
-                    run,
-                    validation_status="invalid",
-                    validation_issues=(f"cannot re-read manifest for validation: {exc}",),
-                    validation_warnings=(),
-                    manifest_validation={
-                        "valid": False,
-                        "issues": [f"cannot re-read manifest for validation: {exc}"],
-                        "warnings": [],
-                    },
-                )
-            )
-            continue
-        if not isinstance(payload, dict):
-            validated.append(
-                replace(
-                    run,
-                    validation_status="invalid",
-                    validation_issues=("manifest root must be an object",),
-                    validation_warnings=(),
-                    manifest_validation={
-                        "valid": False,
-                        "issues": ["manifest root must be an object"],
-                        "warnings": [],
-                    },
-                )
-            )
-            continue
-        validation = validate_executed_benchmark_manifest(
-            payload,
-            manifest_path=run.manifest_path,
-            require_file_refs=False,
-        )
-        validated.append(
-            replace(
-                run,
-                validation_status="valid" if validation.valid else "invalid",
-                validation_issues=tuple(validation.issues),
-                validation_warnings=tuple(validation.warnings),
-                manifest_validation=validation.to_dict(),
-            )
-        )
-    return validated

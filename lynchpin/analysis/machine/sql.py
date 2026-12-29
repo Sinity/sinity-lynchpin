@@ -17,10 +17,6 @@ def latest_machine_rows(table: str) -> str:
         "machine_kill_event": "host, source_row_id",
         "machine_process_io_delta_sample": "observed_at, host, pid, process_start_time_ticks",
         "machine_process_memory_sample": "observed_at, host, pid, process_start_time_ticks",
-        "machine_experiment_run": "run_id",
-        "work_observation": "source, source_id",
-        "work_observation_stage": "source, source_id",
-        "work_observation_test_result": "source, source_id",
     }[table]
     return f"""
         SELECT * EXCLUDE (_rn)

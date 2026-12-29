@@ -10,7 +10,7 @@ def test_materialization_report_extracts_counts_source_statuses_and_reasons() ->
 
     payload = materialization_report_payload(
         dag_name="machine-analysis-materialization",
-        up_to="machine_analysis_readiness",
+        up_to="machine_analysis_substrate_promote",
         results=[
             StepResult(
                 name="machine_analysis_substrate_promote",

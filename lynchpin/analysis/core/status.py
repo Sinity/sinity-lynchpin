@@ -6,52 +6,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .canonical import load_analysis_spec
-from ...core.io import load_json_if_exists, save_json
+from ...core.io import save_json
 from ...core.config import get_config
 from ...sources.analysis_artifacts import AnalysisArtifact, artifact_inventory
 
 _DEFAULT_SPEC = Path(__file__).resolve().parents[1] / "analysis_spec.json"
-
-MACHINE_ANALYSIS_ARTIFACTS = (
-    "machine_telemetry_analysis.json",
-    "machine_episode_analysis.json",
-    "machine_below_analysis.json",
-    "machine_below_attribution.json",
-    "machine_context_windows.json",
-    "machine_work_state_windows.json",
-    "machine_work_observations.json",
-    "machine_analysis_feature_frames.json",
-    "machine_mining.json",
-    "machine_dataset_diagnostics.json",
-    "machine_validation_design.json",
-    "machine_matched_designs.json",
-    "machine_negative_controls.json",
-    "machine_comparisons.json",
-    "command_performance_windows.json",
-    "machine_observational_deltas.json",
-    "machine_attribution_candidates.json",
-    "machine_derivation_inventory.json",
-    "machine_benchmark_plans.json",
-    "machine_benchmark_manifest_bundle.json",
-    "machine_benchmark_preflight.json",
-    "machine_benchmark_execution_handoff.json",
-    "machine_below_export_handoff.json",
-    "machine_experiment_manifest_diagnostics.json",
-    "machine_support_assessment.json",
-    "machine_mechanism_hypotheses.json",
-    "machine_instrumentation_gaps.json",
-    "machine_calibration_fixtures.json",
-    "machine_measurement_system.json",
-    "machine_attribution_claims.json",
-    "machine_assumption_checks.json",
-    "devshell_performance.json",
-    "machine_observational_baselines.json",
-    "machine_experiment_claims.json",
-    "machine_gap_summary.json",
-    "machine_analysis_readiness.json",
-    "machine_analysis_materialization_report.json",
-)
-
 
 def _row(status: str, rationale: str, artifacts: list[str]) -> dict[str, object]:
     return {
@@ -131,7 +90,6 @@ def build_analysis_status(*, spec_path: str | Path | None = None) -> dict[str, o
             else "One or more active code-analysis artifacts are missing.",
             [art(name) for name in active_code_artifacts],
         ),
-        "machine_analysis": _machine_analysis_row(analysis_root, available_artifacts),
         "comparison": _row(
             "stable" if has("ecosystem_comparison.json") else "missing",
             "Cross-ecosystem comparison is current." if has("ecosystem_comparison.json") else "Comparison artifact missing.",
@@ -157,45 +115,6 @@ def build_analysis_status(*, spec_path: str | Path | None = None) -> dict[str, o
         "artifact_inventory": _inventory_summary(inventory, root=analysis_root),
         "families": families,
     }
-
-
-def _machine_analysis_row(analysis_root: Path, available_artifacts: set[str]) -> dict[str, object]:
-    artifacts = [str(analysis_root / name) for name in MACHINE_ANALYSIS_ARTIFACTS]
-    missing = [name for name in MACHINE_ANALYSIS_ARTIFACTS if name not in available_artifacts]
-    if missing:
-        return _row(
-            "missing",
-            "One or more machine telemetry, mining, benchmark-infra, support, claim, diagnostic, gap, or readiness artifacts are missing: "
-            + ", ".join(missing[:6])
-            + ("..." if len(missing) > 6 else ""),
-            artifacts,
-        )
-    readiness = load_json_if_exists(analysis_root / "machine_analysis_readiness.json")
-    dimensions = readiness.get("dimensions") if isinstance(readiness, dict) else None
-    if not isinstance(dimensions, list) or not dimensions:
-        return _row(
-            "limited",
-            "Machine artifacts are materialized, but readiness dimensions are absent from machine_analysis_readiness.json.",
-            artifacts,
-        )
-    unstable = [
-        f"{row.get('dimension') or 'unnamed'}={row.get('status') or 'unknown'}"
-        for row in dimensions
-        if isinstance(row, dict) and row.get("status") != "stable"
-    ]
-    if unstable:
-        return _row(
-            "limited",
-            "Machine artifacts are materialized, but readiness gates are not all stable: "
-            + ", ".join(unstable[:6])
-            + ("..." if len(unstable) > 6 else ""),
-            artifacts,
-        )
-    return _row(
-        "stable",
-        "Machine telemetry, work-observation mining, validation designs, benchmark-planning infra, support/refusal surfaces, measurement diagnostics, experiment claim packs, gap summaries, and stable readiness coverage are materialized.",
-        artifacts,
-    )
 
 
 def run_analysis_status(out_file: str | Path, *, spec_path: str | Path | None = None) -> dict[str, object]:

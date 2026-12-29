@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from lynchpin.analysis.core.dag import DAG
 from lynchpin.core.io import resolve_analysis_path
+from lynchpin.substrate.source_status import MACHINE_SOURCE_IDS
 
 MaterializationAction = Literal["run", "skip", "inspect"]
 MaterializationCost = Literal["cheap", "moderate", "heavy"]
@@ -107,14 +108,6 @@ def materialization_plan_for_dag(
         ]):
             action = "run"
             reason = f"missing substrate source status: {', '.join(missing_substrate)}"
-        elif changed_inputs := [
-            status["source"] for status in substrate_statuses
-            if status.get("status") in {"ok", "empty", "degraded"}
-            and (status.get("input_binding_state") in {"missing", "unavailable"}
-                 or status.get("implementation_binding_state") not in {None, "unchanged"})
-        ]:
-            action = "run"
-            reason = f"changed implementation or unverified substrate inputs: {', '.join(changed_inputs)}"
         elif policy.substrate_sources and (bad_substrate := [
             status["source"] for status in substrate_statuses if not _completed_substrate_status(status)
         ]):
@@ -230,12 +223,10 @@ def analysis_materialization_policies(step_names: tuple[str, ...]) -> dict[str, 
     output_map = {
         "active_git_facts": ("active_commit_facts.json", "active_file_change_facts.json"),
         "comparison": ("ecosystem_comparison.json",),
-        "machine_analysis_substrate_promote": (),
         "current_state_substrate_promote": (),
         "substrate_promote": (),
     }
     reason_map = {
-        "machine_analysis_substrate_promote": "substrate promotion updates DuckDB status tables",
         "current_state_substrate_promote": "substrate promotion updates DuckDB status tables",
         "substrate_promote": "substrate promotion updates DuckDB status tables",
     }
@@ -249,6 +240,15 @@ def analysis_materialization_policies(step_names: tuple[str, ...]) -> dict[str, 
         for step in step_names
         if step in output_map
     }
+    if "machine_analysis_substrate_promote" in step_names:
+        policies["machine_analysis_substrate_promote"] = MaterializationStepPolicy(
+            step="machine_analysis_substrate_promote",
+            artifacts=(),
+            substrate_sources=tuple(sorted(MACHINE_SOURCE_IDS)),
+            max_age_seconds=5 * 60,
+            cost="moderate",
+            mode="incremental",
+        )
     if "current_state_substrate_promote" in policies:
         policies["current_state_substrate_promote"] = MaterializationStepPolicy(
             step="current_state_substrate_promote",
@@ -258,42 +258,11 @@ def analysis_materialization_policies(step_names: tuple[str, ...]) -> dict[str, 
                 "file_changes",
                 "symbols",
                 "evidence_graph",
-                "work_observations",
             ),
             max_age_seconds=5 * 60,
             cost="moderate",
             mode="incremental",
         )
-    return policies
-
-
-def machine_materialization_policies(step_names: tuple[str, ...]) -> dict[str, MaterializationStepPolicy]:
-    """Return default advisory policies for machine-analysis materialization steps."""
-
-    policies: dict[str, MaterializationStepPolicy] = {}
-    for step in step_names:
-        policies[step] = MaterializationStepPolicy(
-            step=step,
-            artifacts=(f"{step}.json",),
-            max_age_seconds=_machine_max_age_seconds(step),
-            cost=_machine_cost(step),
-            mode=_machine_mode(step),
-        )
-    policies["machine_analysis_substrate_promote"] = MaterializationStepPolicy(
-        step="machine_analysis_substrate_promote",
-        artifacts=(),
-        substrate_sources=(
-            "work_observations",
-            "machine",
-            "machine_gpu_sample",
-            "machine_network_sample",
-            "machine_service_state",
-            "machine_experiments",
-        ),
-        max_age_seconds=5 * 60,
-        cost="moderate",
-        mode="incremental",
-    )
     return policies
 
 
@@ -371,8 +340,6 @@ def _substrate_source_covers_window(
 ) -> bool:
     if not _completed_substrate_status(status):
         return False
-    if status.get("input_binding_state") == "changed":
-        return False
     # A date window ending today is still growing. It cannot override the
     # refresh horizon merely because one earlier attempt had the same bounds.
     if requested_window[1] >= (now or datetime.now(timezone.utc)).date():
@@ -381,11 +348,7 @@ def _substrate_source_covers_window(
 
 
 def _completed_substrate_status(status: dict[str, Any]) -> bool:
-    return status.get("status") in {"ok", "empty"} or (
-        status.get("status") == "degraded"
-        and status.get("input_binding_state") in {"unchanged", "changed"}
-        and status.get("implementation_binding_state", "unchanged") == "unchanged"
-    )
+    return status.get("status") in {"ok", "empty"}
 
 
 def _substrate_window_contains(
@@ -424,13 +387,6 @@ def _substrate_source_status(source: str, *, now: datetime) -> dict[str, Any]:
                 """,
                 [source],
             ).fetchone()
-            binding_row = None
-            if row is not None and source == "work_observations":
-                from .work_input_binding import binding_key
-
-                binding_row = conn.execute(
-                    "SELECT value FROM substrate_meta WHERE key = ?", [binding_key(row[3])],
-                ).fetchone()
     except Exception as exc:  # noqa: BLE001 - planner should degrade to run.
         return {"source": source, "state": "missing", "status": "error", "reason": str(exc)}
     if row is None:
@@ -444,7 +400,7 @@ def _substrate_source_status(source: str, *, now: datetime) -> dict[str, Any]:
     else:
         age_seconds = None
         recorded = str(recorded_at) if recorded_at is not None else None
-    result = {
+    return {
         "source": source,
         "state": "present",
         "status": row[0],
@@ -456,103 +412,6 @@ def _substrate_source_status(source: str, *, now: datetime) -> dict[str, Any]:
         "window_end": row[5].isoformat() if hasattr(row[5], "isoformat") else str(row[5]) if row[5] is not None else None,
         "reason": row[6],
     }
-    if source == "work_observations":
-        from .work_input_binding import current_work_input_binding
-
-        try:
-            stored_binding = json.loads(binding_row[0]) if binding_row else None
-        except (TypeError, json.JSONDecodeError):
-            stored_binding = None
-        if not isinstance(stored_binding, dict) or any(
-            not isinstance(stored_binding.get(key), str)
-            or len(stored_binding[key]) != 64
-            or any(char not in "0123456789abcdef" for char in stored_binding[key])
-            for key in ("inputs", "implementation")
-        ):
-            stored_binding = None
-        current_binding = current_work_input_binding()
-        result["input_binding_state"] = (
-            "unavailable" if current_binding is None else
-            "missing" if stored_binding is None else
-            "unchanged" if stored_binding == current_binding else "changed"
-        )
-        result["implementation_binding_state"] = (
-            "unavailable" if current_binding is None else
-            "missing" if not isinstance(stored_binding, dict) else
-            "unchanged" if stored_binding.get("implementation") == current_binding["implementation"] else "changed"
-        )
-    return result
-
-
-def _machine_max_age_seconds(step: str) -> int:
-    if step in {
-        "machine_telemetry_analysis",
-        "machine_episode_analysis",
-        "machine_gap_summary",
-        "machine_work_observations",
-        "workflow_mechanics",
-        "keylog_analysis",
-    }:
-        return 5 * 60
-    if step in {
-        "machine_analysis_feature_frames",
-        "machine_work_state_windows",
-        "command_performance_windows",
-        "machine_observational_deltas",
-        "machine_attribution_candidates",
-    }:
-        return 30 * 60
-    if step.startswith("machine_benchmark") or step in {
-        "machine_support_assessment",
-        "machine_mechanism_hypotheses",
-        "machine_instrumentation_gaps",
-        "machine_measurement_system",
-        "machine_attribution_claims",
-        "machine_assumption_checks",
-    }:
-        return 6 * 60 * 60
-    return 60 * 60
-
-
-def _machine_cost(step: str) -> MaterializationCost:
-    if step.startswith("machine_benchmark") or step in {
-        "machine_comparisons",
-        "machine_mining",
-        "machine_matched_designs",
-        "machine_negative_controls",
-        "machine_support_assessment",
-    }:
-        return "heavy"
-    if step in {
-        "machine_telemetry_analysis",
-        "machine_episode_analysis",
-        "machine_gap_summary",
-        "machine_work_observations",
-        "workflow_mechanics",
-        "keylog_analysis",
-    }:
-        return "cheap"
-    return "moderate"
-
-
-def _machine_mode(step: str) -> MaterializationMode:
-    if step in {
-        "machine_telemetry_analysis",
-        "machine_episode_analysis",
-        "machine_gap_summary",
-        "machine_work_observations",
-        "workflow_mechanics",
-        "keylog_analysis",
-    }:
-        return "realtime"
-    if step in {
-        "machine_analysis_substrate_promote",
-        "machine_analysis_feature_frames",
-        "machine_work_state_windows",
-        "command_performance_windows",
-    }:
-        return "incremental"
-    return "batch"
 
 
 __all__ = [
@@ -560,7 +419,6 @@ __all__ = [
     "MaterializationStepPolicy",
     "analysis_materialization_policies",
     "executable_steps",
-    "machine_materialization_policies",
     "materialization_plan_for_dag",
     "render_materialization_plan",
 ]

@@ -198,8 +198,6 @@ def _configured_path(source: str) -> Path | None:
         "screen_frames": cfg.capture_path("screen-frames"),
         "raindrop_live": cfg.repo_root / ".lynchpin/raindrop_last_cursor.json",
         "machine": cfg.machine_telemetry_db,
-        "xtask_history": cfg.xtask_history_db,
-        "agentctl": None,
         "raw_log": cfg.raw_log_file,
         "samsung_gdpr_cloud": cfg.samsung_gdpr_cloud_dir,
         "sinnix_runtime_inventory": cfg.sinnix_runtime_inventory_json,

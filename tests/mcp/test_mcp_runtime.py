@@ -7,7 +7,7 @@ import pytest
 from tests.mcp.conftest import setup_substrate
 
 
-def test_collapsed_public_mcp_surface_has_eight_tools(
+def test_collapsed_public_mcp_surface_has_seven_tools(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -20,9 +20,9 @@ def test_collapsed_public_mcp_surface_has_eight_tools(
 
     assert set(tools) == set(PUBLIC_TOOL_NAMES)
     assert tuple(sorted(tools)) == tuple(sorted(PUBLIC_TOOL_NAMES))
-    assert len(tools) == 8
+    assert len(tools) == 7
     assert "query_substrate" not in tools
-    assert "machine_metrics" not in tools
+    assert "lynchpin_machine" not in tools
     assert "personal_daily_signals" not in tools
 
 
@@ -34,10 +34,8 @@ def test_internal_modules_remain_importable_but_do_not_register_tools(
 
     from lynchpin.mcp.server import app
     from lynchpin.mcp.tools.substrate import query_substrate
-    from lynchpin.mcp.tools.machine_status import machine_metrics
 
     assert callable(query_substrate)
-    assert callable(machine_metrics)
     assert set(app._tool_manager._tools) == {
         "lynchpin_status",
         "lynchpin_catalog",
@@ -45,7 +43,6 @@ def test_internal_modules_remain_importable_but_do_not_register_tools(
         "lynchpin_evidence",
         "lynchpin_project",
         "lynchpin_personal",
-        "lynchpin_machine",
         "lynchpin_ops",
     }
 
@@ -63,8 +60,8 @@ def test_lynchpin_status_self_check_reports_public_metadata(
     assert result["ok"] is True
     data = result["data"]
     assert data["ok"] is True
-    assert data["registered_tool_count"] == 8
-    assert data["expected_tool_count"] == 8
+    assert data["registered_tool_count"] == 7
+    assert data["expected_tool_count"] == 7
     assert data["missing_public_tools"] == []
     assert data["unexpected_tools"] == []
 
@@ -81,7 +78,7 @@ def test_lynchpin_catalog_exposes_actions_without_retired_routes(
 
     assert result["ok"] is True
     data = result["data"]
-    assert data["tool_count"] == 8
+    assert data["tool_count"] == 7
     tools = {tool["name"]: tool for tool in data["tools"]}
     assert "lynchpin_ops" in tools
     assert {action["name"] for action in tools["lynchpin_ops"]["actions"]} >= {
@@ -110,7 +107,7 @@ def test_lynchpin_status_runtime_wraps_existing_status(
 
     assert result["ok"] is True
     assert result["data"]["repo_root"]
-    assert result["data"]["mcp"]["registered_tool_count"] == 8
+    assert result["data"]["mcp"]["registered_tool_count"] == 7
     assert result["data"]["substrate"]["path"].endswith("substrate.duckdb")
 
 

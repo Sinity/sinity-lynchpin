@@ -18,7 +18,7 @@ from lynchpin.materialization import (
     materialized_dataset_coverage,
 )
 
-CORE_BEHAVIORAL_SOURCES = ("activitywatch", "atuin", "machine", "xtask_history")
+CORE_BEHAVIORAL_SOURCES = ("activitywatch", "atuin", "machine")
 CONTEXT_SOURCES = ("webhistory", "irc", "substance")
 
 

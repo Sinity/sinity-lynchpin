@@ -15,9 +15,9 @@ app = FastMCP(
     "lynchpin",
     instructions=(
         "Lynchpin is a personal data analysis hub. This MCP server exposes "
-        "eight public router tools over the DuckDB substrate, evidence graph, "
+        "seven public router tools over the DuckDB substrate, evidence graph, "
         "generated analysis artifacts, GitHub lifecycle "
-        "context, personal signals, and local machine telemetry. Start with "
+        "context and personal signals. Start with "
         "lynchpin_catalog(include_schema=True) for routing, source contracts, "
         "query entities, action parameters, and examples. Use lynchpin_query "
         "for read-only DSL or SELECT-only SQL access."

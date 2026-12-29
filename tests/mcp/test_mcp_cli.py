@@ -41,7 +41,7 @@ def test_mcp_catalog_guide_exits_without_starting_stdio_server() -> None:
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
     assert payload["data"]["kind"] == "lynchpin_mcp_catalog"
-    assert payload["data"]["tool_count"] == 8
+    assert payload["data"]["tool_count"] == 7
     assert payload["meta"]["tool"] == "lynchpin_catalog"
     assert payload["meta"]["action"] == "catalog"
     assert "old_route_map" not in payload["data"]
@@ -59,5 +59,5 @@ def test_mcp_self_check_exits_without_starting_stdio_server() -> None:
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
     assert payload["data"]["ok"] is True
-    assert payload["data"]["registered_tool_count"] == 8
+    assert payload["data"]["registered_tool_count"] == 7
     assert payload["data"]["unexpected_tools"] == []

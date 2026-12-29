@@ -1474,8 +1474,8 @@ def operator_retrospective_readiness(
     """Gate whether a retrospective window supports behavioral explanation.
 
     Returns ``behavioral_explanation_allowed=false`` when core continuous
-    sources such as ActivityWatch, terminal, machine telemetry, or xtask
-    history do not fully cover the window. Structural/git-only analysis can
+    sources such as ActivityWatch, terminal and machine telemetry
+    do not fully cover the window. Git-only analysis can still proceed.
     """
     from lynchpin.analysis.operator_retrospective_readiness import (
         operator_retrospective_readiness as _readiness,

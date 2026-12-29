@@ -1903,31 +1903,6 @@ def _apply_schema_in_transaction(conn: "duckdb.DuckDBPyConnection") -> None:
                 "CREATE INDEX IF NOT EXISTS substrate_product_tombstone_key "
                 "ON substrate_product_tombstone(product, natural_key)"
             )
-            dirty_column = conn.execute("SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'work_observation' AND column_name = 'git_dirty'").fetchone()
-            if dirty_column and (dirty_column[0] == "NO" or dirty_column[1] is not None):
-                indexes = conn.execute("SELECT index_name, sql FROM duckdb_indexes() WHERE table_name = 'work_observation'").fetchall()
-                for name, _sql in indexes:
-                    conn.execute('DROP INDEX "' + name.replace('"', '""') + '"')
-                conn.execute("ALTER TABLE work_observation ALTER COLUMN git_dirty DROP NOT NULL")
-                conn.execute("ALTER TABLE work_observation ALTER COLUMN git_dirty DROP DEFAULT")
-                for _name, sql in indexes:
-                    conn.execute(sql)
-            conn.execute("UPDATE work_observation SET git_dirty = NULL WHERE source = 'agentctl'")
-            # 47: the declared AgentCTL operation name is carried as evidence rather
-            # than only folded into source_revision. Existing rows keep NULL until
-            # the live route re-promotes them.
-            conn.execute(
-                "ALTER TABLE work_observation ADD COLUMN IF NOT EXISTS operation VARCHAR"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS work_observation_project_operation "
-                "ON work_observation(project, operation, started_at)"
-            )
-            # 49: the branch a run was made on separates a default-branch run from
-            # a change run. Existing rows keep NULL until their source re-promotes.
-            conn.execute(
-                "ALTER TABLE work_observation ADD COLUMN IF NOT EXISTS git_branch VARCHAR"
-            )
             # 50: bounded personal-product replacement and inherited logical counts.
             # Existing lineage keeps a NULL end, which readers treat as the open
             # tail it was written as.

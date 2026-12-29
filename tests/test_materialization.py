@@ -1048,30 +1048,6 @@ def test_materialization_contract_names_have_builders() -> None:
     assert tuple(_dataset_builders()) == SOURCE_CONTRACT_NAMES
 
 
-def test_agentctl_dataset_reports_only_public_route_observations(monkeypatch) -> None:
-    from lynchpin import materialization
-
-    snapshot = SimpleNamespace(
-        observations=(
-            SimpleNamespace(started_at=datetime(2026, 8, 23, 23, tzinfo=timezone.utc)),
-            SimpleNamespace(started_at=datetime(2026, 8, 24, 1, tzinfo=timezone.utc)),
-        )
-    )
-    monkeypatch.setattr(
-        "lynchpin.sources.agentctl.read_observation_snapshot",
-        lambda: snapshot,
-    )
-
-    row = materialization._agentctl_dataset(SimpleNamespace())
-
-    assert row.status == "ready"
-    assert row.row_count == 2
-    assert row.first_date == date(2026, 8, 23)
-    assert row.last_date == date(2026, 8, 24)
-    assert row.materialized_paths == ()
-    assert row.raw_roots == ()
-
-
 def test_analysis_artifacts_dataset_reports_generated_products(tmp_path) -> None:
     from lynchpin.materialization import _analysis_artifacts_dataset
 

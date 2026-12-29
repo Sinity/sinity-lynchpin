@@ -24,7 +24,6 @@ Lynchpin is useful when one question depends on several sources. Examples
 include:
 
 - Which terminal commands preceded a commit?
-- What was happening on the machine when a build or service failed?
 - How did time, focus, and change volume differ across projects?
 - Which evidence supports a claim about work, health, sleep, or system load?
 - Which sources are missing, stale, or too weak to support a conclusion?
@@ -73,7 +72,7 @@ Narrative output remains downstream of the evidence rather than replacing it.
 - Git repositories, GitHub activity, code snapshots, and PR review details;
 - browser history, bookmarks, clipboard, and communication exports;
 - wearable health, sleep, media, and other provider exports;
-- machine metrics, service state, benchmarks, and system generations.
+- machine telemetry, service state, and direct readers for experiment and activation records.
 
 Adapters preserve source-specific caveats. Missing observations do not become
 zero, and export-bounded datasets remain distinguishable from continuous
@@ -96,7 +95,7 @@ The DuckDB layer provides ordinary SQL and stable readers for:
 
 - commits, files, symbols, and review history;
 - activity, focus, health, and communication signals;
-- machine state, pressure, services, and experiments;
+- machine metrics, pressure, and service state;
 - evidence claims, graph edges, and source readiness.
 
 It is a join and acceleration layer, not a second archive of raw data.
@@ -122,11 +121,9 @@ The analysis package covers both repositories and operator data:
 
 - code velocity, change surfaces, dependency maps, refactor candidates, and
   cross-project comparison;
-- work rhythms, focus fragmentation, workflow
-  mechanics;
+- work rhythms and focus fragmentation;
 - health, sleep, mood, and other longitudinal signals;
-- machine pressure, workload overlap, service behavior, experiments, and
-  calibrated attribution;
+- telemetry summaries and bounded below exports;
 - inventories of analysis artifacts and promotion of claims into evidence-backed
   products.
 
@@ -135,7 +132,7 @@ Interpretive reports are expected to retain those boundaries.
 
 ## MCP
 
-The MCP server exposes eight public tools. Each tool groups related actions
+The MCP server exposes seven public tools. Each tool groups related actions
 instead of exposing every internal Python function.
 
 | Tool | Purpose |
@@ -146,11 +143,12 @@ instead of exposing every internal Python function.
 | `lynchpin_evidence` | graphs, claims, coverage, confidence, and cross-references |
 | `lynchpin_project` | repositories, velocity, hotspots, GitHub, and snapshots |
 | `lynchpin_personal` | activity, health, communication, web, media, and reports |
-| `lynchpin_machine` | telemetry, pressure, services, workloads, benchmarks, and diagnostics |
 | `lynchpin_ops` | auditable materialization and cleanup operations, dry-run by default |
 
-Read paths remain read-only. Operations that materialize or remove local state
-require an explicit `execute` decision and produce receipts.
+Actions marked `read` never request work. Personal `converge` actions can ask
+for background maintenance after serving retained evidence. Automatic requests
+wait at least 24 hours after publication or a failed attempt. Explicit operations
+require an `execute` decision and produce receipts.
 
 ## Quick start
 
@@ -234,7 +232,7 @@ shows which live datasets are available.
 - [Documentation map](docs/README.md)
 - [Architecture](docs/architecture.md)
 - [Data sources](docs/reference/data-sources.md)
-- [Machine and performance evidence](docs/reference/observability-model.md)
+- [Machine telemetry](docs/reference/observability-model.md)
 - [Polylogue boundary](docs/lynchpin-polylogue-boundary.md)
 - [Analysis methodology](lynchpin/analysis/METHODOLOGY.md)
 

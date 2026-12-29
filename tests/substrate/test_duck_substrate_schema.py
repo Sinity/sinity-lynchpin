@@ -37,11 +37,13 @@ def test_apply_schema_creates_all_tables(tmp_path: Path) -> None:
         "machine_process_io_delta_sample",
         "machine_process_memory_sample",
         "machine_cgroup_memory_sample",
-        "machine_experiment_run",
-        "work_observation",
     }
     assert expected <= table_names
-    assert table_names.isdisjoint({"code_snapshot_run", "code_snapshot_slice", "pr_review_row"})
+    assert table_names.isdisjoint({
+        "code_snapshot_run", "code_snapshot_slice", "pr_review_row", "work_observation",
+        "work_observation_stage", "work_observation_receipt_ref", "work_observation_test_result",
+        "machine_experiment_run", "sinnix_generation", "borg_drill_run",
+    })
     assert {
         "project_day_correlation",
         "issue_closure_chain_walk",
@@ -500,117 +502,6 @@ def test_concurrent_writers_documented_constraint(tmp_path: Path) -> None:
     assert any("commit_fact" in r[0] for r in tables)
 
 
-def test_apply_schema_migrates_version_46_work_observation_operation(
-    tmp_path: Path,
-) -> None:
-    """A v46 substrate gains work_observation.operation without a full rebuild.
-
-    Anti-vacuity: removing the additive branch sends a v46 database down the
-    DROP-and-recreate path, losing the promoted row asserted below; omitting the
-    ALTER leaves the column missing and the SELECT fails outright.
-    """
-    from lynchpin.substrate.connection import SUBSTRATE_VERSION, apply_schema, connect
-    from lynchpin.substrate.schema import DDL_STATEMENTS
-
-    assert SUBSTRATE_VERSION == 53
-    # Reconstruct the pre-47 table shape from the live DDL so the fixture cannot
-    # drift away from the real column list.
-    create = next(
-        stmt
-        for stmt in DDL_STATEMENTS
-        if "CREATE TABLE work_observation (" in stmt
-    )
-    v46_create = "\n".join(
-        line for line in create.splitlines() if "operation" not in line
-    )
-    assert "operation" not in v46_create
-
-    db = tmp_path / "sub.duckdb"
-    with connect(db) as conn:
-        apply_schema(conn)
-        views = conn.execute(
-            "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = 'main' AND table_type = 'VIEW'"
-        ).fetchall()
-        for (view_name,) in views:
-            conn.execute(f'DROP VIEW "{view_name}"')
-        conn.execute("DROP TABLE work_observation")
-        conn.execute(v46_create)
-        conn.execute(
-            "INSERT INTO work_observation "
-            "(source, source_id, work_kind, project, started_at, status, host, "
-            "refresh_id) VALUES "
-            "('agentctl', 'agentctl:9', 'agentctl_job', 'polylogue', "
-            "TIMESTAMPTZ '2026-08-24 00:00:00+00', 'succeeded', 'unknown', 'r1')"
-        )
-        conn.execute("UPDATE substrate_meta SET value = '46' WHERE key = 'version'")
-
-        apply_schema(conn)
-
-        assert conn.execute(
-            "SELECT source_id, operation FROM work_observation"
-        ).fetchall() == [("agentctl:9", None)]
-        assert conn.execute(
-            "SELECT value FROM substrate_meta WHERE key = 'version'"
-        ).fetchone() == ("53",)
-
-
-def test_migrates_47_dirty_unknown_with_existing_indexes(tmp_path):
-    from lynchpin.substrate.connection import apply_schema, connect
-    with connect(tmp_path / "old.duckdb") as conn:
-        apply_schema(conn)
-        indexes = conn.execute("SELECT index_name, sql FROM duckdb_indexes() WHERE table_name='work_observation'").fetchall()
-        for name, _ in indexes:
-            conn.execute('DROP INDEX "' + name + '"')
-        conn.execute("ALTER TABLE work_observation ALTER COLUMN git_dirty SET NOT NULL")
-        conn.execute("ALTER TABLE work_observation ALTER COLUMN git_dirty SET DEFAULT FALSE")
-        for _, sql in indexes:
-            conn.execute(sql)
-        conn.execute("UPDATE substrate_meta SET value='47' WHERE key='version'")
-        apply_schema(conn)
-        assert conn.execute("SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name='work_observation' AND column_name='git_dirty'").fetchone() == ("YES", None)
-        assert set(conn.execute("SELECT index_name FROM duckdb_indexes() WHERE table_name='work_observation'").fetchall()) == {(name,) for name, _ in indexes}
-
-
-def test_apply_schema_migrates_version_48_adds_work_branch(tmp_path: Path) -> None:
-    """Anti-vacuity: drop the 49 ALTER and the migrated row has no git_branch column."""
-    from lynchpin.substrate.connection import apply_schema, connect
-
-    db = tmp_path / "sub.duckdb"
-    with connect(db) as conn:
-        apply_schema(conn)
-        conn.execute(
-            "INSERT INTO work_observation (source, source_id, work_kind, started_at, status, host, refresh_id) "
-            "VALUES ('xtask_history', 'x:1', 'xtask_invocation', TIMESTAMPTZ '2026-09-27 10:00:00+00', 'success', 'h', 'r')"
-        )
-        for (view_name,) in conn.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' AND table_type = 'VIEW'"
-        ).fetchall():
-            conn.execute(f'DROP VIEW "{view_name}"')
-        indexes = conn.execute(
-            "SELECT index_name, sql FROM duckdb_indexes() WHERE table_name = 'work_observation'"
-        ).fetchall()
-        for index_name, _sql in indexes:
-            conn.execute(f'DROP INDEX "{index_name}"')
-        rows = conn.execute("SELECT * EXCLUDE (git_branch) FROM work_observation").fetchall()
-        columns = [c[0] for c in conn.execute("SELECT * EXCLUDE (git_branch) FROM work_observation LIMIT 0").description]
-        conn.execute("DROP TABLE work_observation")
-        # Recreate the version-48 shape: the current DDL without git_branch.
-        from lynchpin.substrate.schema import DDL_STATEMENTS
-        ddl = next(stmt for stmt in DDL_STATEMENTS if "CREATE TABLE work_observation (" in stmt)
-        conn.execute("\n".join(line for line in ddl.splitlines() if "git_branch" not in line))
-        placeholders = ", ".join("?" for _ in columns)
-        conn.executemany(f"INSERT INTO work_observation ({', '.join(columns)}) VALUES ({placeholders})", rows)
-        for _name, sql in indexes:
-            conn.execute(sql)
-        conn.execute("UPDATE substrate_meta SET value = '48' WHERE key = 'version'")
-
-        apply_schema(conn)
-
-        assert conn.execute("SELECT source_id, git_branch FROM work_observation").fetchall() == [("x:1", None)]
-        assert conn.execute("SELECT value FROM substrate_meta WHERE key = 'version'").fetchone() == ("53",)
-
-
 @pytest.mark.parametrize("fail_second", [False, True])
 def test_machine_columnar_migration_preserves_old_partitions_atomically(tmp_path, fail_second):
     from lynchpin.substrate.connection import apply_schema, connect
@@ -628,7 +519,6 @@ def test_machine_columnar_migration_preserves_old_partitions_atomically(tmp_path
         conn.execute("INSERT INTO machine_metric_sample (observed_at, host, source, source_schema_version, refresh_id) VALUES (now(), 'fixture', 'fixture', 1, 'parent')")
         conn.execute("INSERT INTO machine_service_state (observed_at, host, scope, unit, cpu_usage_nsec, refresh_id) VALUES (now(), 'fixture', 'user', 'fixture.service', 9223372036854775807, 'parent')")
         before = {table: conn.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
-        conn.execute("INSERT INTO work_observation (source, source_id, project, work_kind, started_at, status, host, git_dirty, refresh_id) VALUES ('agentctl', 'fixture', 'fixture', 'fixture', now(), 'succeeded', 'fixture', true, 'parent')")
         conn.execute("UPDATE substrate_meta SET value='50' WHERE key='version'")
         class FailingMigration:
             def __init__(self, inner):
@@ -651,7 +541,6 @@ def test_machine_columnar_migration_preserves_old_partitions_atomically(tmp_path
             assert conn.execute("SELECT COUNT(*) FROM duckdb_constraints() WHERE table_name IN ('machine_metric_sample', 'machine_service_state') AND constraint_type='PRIMARY KEY'").fetchone()[0] == 0
         for table in tables:
             assert conn.execute(f"SELECT * FROM {table}").fetchall() == before[table]
-        assert conn.execute("SELECT git_dirty FROM work_observation WHERE source_id='fixture'").fetchone() == (True,)
 
 
 

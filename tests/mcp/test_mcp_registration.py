@@ -17,7 +17,7 @@ def test_only_collapsed_public_tools_are_registered() -> None:
     tools = getattr(app._tool_manager, "_tools", {})
 
     assert tuple(sorted(tools)) == tuple(sorted(PUBLIC_TOOL_NAMES))
-    assert len(tools) == 8
+    assert len(tools) == 7
 
 
 def test_internal_mutating_helpers_are_not_exported_as_tools() -> None:
@@ -65,7 +65,6 @@ def test_legacy_public_router_bodies_cover_registered_actions() -> None:
         "lynchpin_evidence": public.lynchpin_evidence,
         "lynchpin_project": public.lynchpin_project,
         "lynchpin_personal": public.lynchpin_personal,
-        "lynchpin_machine": public.lynchpin_machine,
         "lynchpin_ops": public.lynchpin_ops,
     }
 

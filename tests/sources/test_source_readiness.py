@@ -1,6 +1,4 @@
 from datetime import date, datetime
-from pathlib import Path
-import sqlite3
 
 import pytest
 
@@ -14,9 +12,6 @@ from lynchpin.sources.source_observations import SourceObservation
 def _empty_observation_contract(monkeypatch):
     monkeypatch.setattr("lynchpin.graph.source_readiness.source_observations", lambda: ())
     monkeypatch.setattr(
-        "lynchpin.sources.xtask_history.xtask_history_path", lambda *a, **k: Path("/nonexistent")
-    )
-    monkeypatch.setattr(
         "lynchpin.graph.source_readiness.coverage_report",
         lambda *, start, end, repair_materializations=True: CoverageReport(
             start=start,
@@ -25,39 +20,6 @@ def _empty_observation_contract(monkeypatch):
             sources=(),
         ),
     )
-
-
-
-
-def test_xtask_source_readiness_summarizes_ledgers(monkeypatch, tmp_path):
-    db = tmp_path / "runs.db"
-    with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE runs (started_ms INTEGER, checkout TEXT)")
-        conn.execute("CREATE TABLE stages (run INTEGER)")
-        conn.execute("CREATE TABLE test_sets (run INTEGER PRIMARY KEY, tests BLOB)")
-        conn.execute("CREATE TABLE test_results (run INTEGER)")
-        conn.execute("INSERT INTO runs VALUES (1780135200000, '/a')")  # 2026-05-30
-        conn.execute("INSERT INTO runs VALUES (1780221600000, '/a')")  # 2026-05-31
-        conn.execute("INSERT INTO stages VALUES (1)")
-        conn.execute("INSERT INTO test_sets VALUES (1, x'00')")
-        conn.execute("INSERT INTO test_results VALUES (1)")
-        conn.execute("INSERT INTO test_results VALUES (2)")
-
-    monkeypatch.setattr("lynchpin.sources.xtask_history.xtask_history_path", lambda *a, **k: db)
-
-    from lynchpin.graph.source_readiness import _xtask_history_source
-
-    readiness = _xtask_history_source()
-
-    assert readiness.source == "xtask_history"
-    assert readiness.status == "available"
-    assert readiness.count == 2
-    assert readiness.first_date == date(2026, 5, 30)
-    assert readiness.last_date == date(2026, 5, 31)
-    assert "2 stages" not in readiness.reason
-    assert "1 stages" in readiness.reason
-    assert "1 runs with test sets" in readiness.reason
-    assert "2 failed, flaky or skipped test results" in readiness.reason
 
 
 def test_source_readiness_reflects_network_mode(monkeypatch, tmp_path):

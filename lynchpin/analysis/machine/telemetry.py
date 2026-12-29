@@ -455,7 +455,7 @@ def _caveats(
         caveats.append("no PCIe state exists in this window")
     if statistics.mean(row.sample_count for row in daily) < 10:
         caveats.append("average daily sample count is low")
-    caveats.append("process/cgroup attribution lives in machine_below_attribution.json and is not folded into telemetry baselines")
+    caveats.append("host samples do not establish which process caused pressure")
     return caveats
 
 

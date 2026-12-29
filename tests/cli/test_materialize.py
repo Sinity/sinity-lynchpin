@@ -55,8 +55,7 @@ def test_snapshot_promotion_counts_keep_unknown_for_partial_sources(
             ).fetchone()
             typed_statuses = conn.execute(
                 "SELECT source, status FROM substrate_source_status WHERE refresh_id = ? "
-                "AND source IN ('commits', 'file_changes', 'symbols', "
-                "'work_observations') ORDER BY source",
+                "AND source IN ('commits', 'file_changes', 'symbols') ORDER BY source",
                 [refresh_id],
             ).fetchall()
     finally:
@@ -66,7 +65,6 @@ def test_snapshot_promotion_counts_keep_unknown_for_partial_sources(
         ("commits", "unavailable"),
         ("file_changes", "unavailable"),
         ("symbols", "unavailable"),
-        ("work_observations", "unavailable"),
     ]
     payload = json.loads(counts)
     assert payload["evidence_graph_nodes"] is None

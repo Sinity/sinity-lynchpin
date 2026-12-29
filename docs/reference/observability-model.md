@@ -1,61 +1,22 @@
-# Observability model
+# Machine telemetry
 
-Machine and performance analysis is a join across workload, host, service, and
-data-quality state. Lynchpin preserves these dimensions instead of collapsing
-them into one health or speed score.
+Sinnix collects the samples. Lynchpin reads the SQLite segments, promotes
+typed facts and checks their freshness. The `machine_metrics` entity in
+`lynchpin_query` reads the published metric samples. Service readiness and
+operator-day analysis also consume telemetry. A gap in sampling remains
+unknown.
 
-## Evidence dimensions
+For a build, use `agentctl devloop profile` or `agentctl devloop trend` on
+the owning job. For a failed Rust run use `cargo xtask why`. Host resource
+reports belong to `sinnix resources`. Lynchpin does not copy these job
+ledgers or infer a build's resource use from overlapping host samples.
 
-1. **Workload:** command/task, repository revision, inputs, cache profile,
-   service profile, timestamps, and outcome.
-2. **Machine:** CPU/GPU power and thermals, pressure stall information,
-   memory/swap, scheduler delay, storage/network observations, and cgroup
-   counters.
-3. **Service:** systemd/user-unit state, runtime inventory, resource class,
-   capture health, backups, and dependent service readiness.
-4. **Data quality:** collector gaps, sampling cadence, schema version, coverage,
-   clock alignment, and benchmark validity.
+The `machine-below-export-window` command exports a bounded recording.
+`machine-below` reads these exports and `machine-telemetry` summarizes
+telemetry. Experiment manifests, system activations and backup drills
+remain readable through their source modules.
 
-Observational evidence can support an association. Causal language requires a
-controlled treatment or a design that explicitly justifies it.
-
-## Ownership
-
-| Surface | Owner | Lynchpin role |
-| --- | --- | --- |
-| Machine telemetry SQLite | Sinnix | Promote canonical metric, GPU, network, process, cgroup, and service samples. |
-| `below` recordings | Sinnix | Use as a time-travel microscope and import bounded workload windows. |
-| Runtime inventory | Sinnix | Read service/resource metadata as deployment context. |
-| `sinnix-observe` | Sinnix | Treat as an operator report, not a fact database. |
-| Sinex runtime ledgers | Sinex | Read stable project-native rollups; do not copy internal state ownership into Sinnix. |
-| Experiment manifests | Capture/benchmark runner | Promote immutable run design, treatment, environment, and outcome metadata. |
-| Cross-source attribution | Lynchpin | Build workload windows, matched evidence, diagnostics, and calibrated claims. |
-
-## Analysis contract
-
-- Keep high-frequency raw measurements at their owning capture source.
-- Materialize typed rows with explicit timestamps, host, unit, and refresh
-  provenance.
-- Preserve gaps; do not interpolate through collector outages without marking
-  the result.
-- Separate pre-treatment context from post-treatment outcomes.
-- Record cache/warmup state and reject contaminated benchmark comparisons.
-- Use valid same-run monotonic timestamps for duration estimates. Wall timestamps
-  locate telemetry; a wall-only duration stays inspection evidence. Failed,
-  cancelled, censored, partial, and discarded warmup runs remain visible with
-  exclusion reasons instead of entering successful-duration contrasts.
-- Use process/cgroup windows for attribution rather than assigning all host
-  pressure to the most visible foreground command.
-- Report unsupported assumptions and refusal reasons alongside successful
-  claims.
-
-Machine-facing MCP actions expose status, metrics, pressure, services,
-workloads, observations, benchmark runs, diagnostics, and context windows over
-this model.
-
-## Machine telemetry
-
-### Reading the SQLite source
+## Reading the SQLite source
 
 The collector may publish `DATABASE.segments.json`
 (`sinnix-machine-sqlite-segments-v1`) beside its current SQLite file: sealed
@@ -70,7 +31,7 @@ per-member results in timestamp order. A reader given an explicit file path
 reads only that file. Bounded reads seek the existing composite indexes; they
 never build indexes or write statistics on the source.
 
-### Readiness and freshness
+## Readiness and freshness
 
 Readiness checks each known table for one row and seeks the newest timestamp
 through an existing time index. It never counts history. Missing files, schema
@@ -90,7 +51,7 @@ answers and its writer runs) is reported only by the MCP readiness tool, never
 by graph or dataset readiness. `LYNCHPIN_APPLICATION_HEALTH=0` disables the
 probe; `LYNCHPIN_APPLICATION_HEALTH_TIMEOUT` bounds it.
 
-### Promotion
+## Promotion
 
 Promotion is incremental: it reads from the previous watermark's UTC day in
 bounded batches and keeps earlier partitions under one logical refresh

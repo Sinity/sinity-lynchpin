@@ -27,7 +27,7 @@ and generated catalogs provide the detailed API reference.
   materialization commands, current-state packs, and MCP server.
 - Use `python -m lynchpin.cli.materialize --help` to inspect dependency-ordered
   materialization and promotion options.
-- Use `python -m lynchpin.mcp` for the eight-tool stdio MCP surface; tool
+- Use `python -m lynchpin.mcp` for the seven-tool stdio MCP surface; tool
   schemas and examples are available through `lynchpin_catalog`.
 - Run `pytest -q`, `ruff check .`, and `nix flake check` for the public quality
   gates.

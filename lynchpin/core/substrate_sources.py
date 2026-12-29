@@ -13,14 +13,10 @@ SUBSTRATE_TABLE_SOURCE: dict[str, str] = {
     "activity_content_day": "activity_content",
     "activity_content_bucket": "activity_content",
     "activity_title_usage": "activity_content",
-    "work_observation": "work_observations",
-    "work_observation_stage": "work_observations",
-    "work_observation_test_result": "work_observations",
     "machine_metric_sample": "machine",
     "machine_gpu_sample": "machine_gpu_sample",
     "machine_network_sample": "machine_network_sample",
     "machine_service_state": "machine_service_state",
-    "machine_experiment_run": "machine_experiments",
 }
 
 

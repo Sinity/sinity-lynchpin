@@ -412,79 +412,6 @@ def test_latest_promotion_snapshot_reports_failed_promotion_attempt(tmp_path) ->
         test_conn.close()
 
 
-def test_best_materialized_refresh_id_maps_work_observation_tables_to_source_status(tmp_path) -> None:
-    import duckdb
-
-    db_path = tmp_path / "substrate.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        """
-        CREATE TABLE work_observation (
-            source_id VARCHAR,
-            refresh_id VARCHAR,
-            materialized_at TIMESTAMPTZ
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE substrate_source_status (
-            refresh_id VARCHAR,
-            source VARCHAR,
-            status VARCHAR,
-            recorded_at TIMESTAMPTZ
-        )
-        """
-    )
-    conn.execute(
-        "INSERT INTO work_observation VALUES (?, ?, ?)",
-        ["older", "r-old", datetime(2026, 5, 24, 10, tzinfo=timezone.utc)],
-    )
-    conn.execute(
-        "INSERT INTO work_observation VALUES (?, ?, ?)",
-        ["newer", "r-new", datetime(2026, 5, 25, 10, tzinfo=timezone.utc)],
-    )
-    conn.execute(
-        "INSERT INTO substrate_source_status VALUES (?, ?, ?, ?)",
-        ["r-old", "work_observations", "ok", datetime(2026, 5, 24, 11, tzinfo=timezone.utc)],
-    )
-    conn.close()
-
-    test_conn = duckdb.connect(str(db_path), read_only=True)
-    try:
-        assert best_materialized_refresh_id(test_conn, "work_observation", caller="test.work_observation") == "r-old"
-    finally:
-        test_conn.close()
-
-
-@pytest.mark.parametrize("populated", [True, False])
-def test_degraded_work_projection_remains_queryable_with_its_caveat(populated) -> None:
-    import duckdb
-
-    with duckdb.connect() as conn:
-        conn.execute("CREATE TABLE work_observation (source_id VARCHAR, refresh_id VARCHAR)")
-        conn.execute(
-            "CREATE TABLE substrate_source_status (refresh_id VARCHAR, source VARCHAR, status VARCHAR, "
-            "reason VARCHAR, window_start DATE, window_end DATE, recorded_at TIMESTAMPTZ)"
-        )
-        if populated:
-            conn.execute("INSERT INTO work_observation VALUES ('valid-receipt', 'published')")
-        conn.execute(
-            "INSERT INTO substrate_source_status VALUES ('published', 'work_observations', 'degraded', "
-            "'one invalid historical receipt rejected', DATE '2026-01-01', DATE '2026-02-01', CURRENT_TIMESTAMP)"
-        )
-
-        selected = best_materialized_refresh_id(
-            conn, "work_observation", caller="test.degraded_work",
-            start=date(2026, 1, 1), end=date(2026, 2, 1),
-        )
-
-        assert selected == ("published" if populated else None)
-        assert conn.execute("SELECT status, reason FROM substrate_source_status").fetchall() == [
-            ("degraded", "one invalid historical receipt rejected")
-        ]
-
-
 @pytest.mark.parametrize("latest_status", ["error", "unavailable", "partial", "unknown"])
 def test_newest_status_invalidates_an_earlier_ready_observation(tmp_path, latest_status) -> None:
     import duckdb
@@ -656,55 +583,6 @@ def test_project_day_selection_does_not_fall_back_past_graph_window(tmp_path) ->
             start=date(2026, 9, 7),
             end=date(2026, 9, 8),
         ) is None
-    finally:
-        test_conn.close()
-
-
-def test_best_materialized_refresh_id_maps_machine_experiment_table_to_source_status(tmp_path) -> None:
-    import duckdb
-
-    db_path = tmp_path / "substrate.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        """
-        CREATE TABLE machine_experiment_run (
-            run_id VARCHAR,
-            refresh_id VARCHAR,
-            materialized_at TIMESTAMPTZ
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE substrate_source_status (
-            refresh_id VARCHAR,
-            source VARCHAR,
-            status VARCHAR,
-            recorded_at TIMESTAMPTZ
-        )
-        """
-    )
-    conn.execute(
-        "INSERT INTO machine_experiment_run VALUES (?, ?, ?)",
-        ["old-run", "r-old", datetime(2026, 5, 24, 10, tzinfo=timezone.utc)],
-    )
-    conn.execute(
-        "INSERT INTO machine_experiment_run VALUES (?, ?, ?)",
-        ["new-run", "r-new", datetime(2026, 5, 25, 10, tzinfo=timezone.utc)],
-    )
-    conn.execute(
-        "INSERT INTO substrate_source_status VALUES (?, ?, ?, ?)",
-        ["r-old", "machine_experiments", "ok", datetime(2026, 5, 24, 11, tzinfo=timezone.utc)],
-    )
-    conn.close()
-
-    test_conn = duckdb.connect(str(db_path), read_only=True)
-    try:
-        assert best_materialized_refresh_id(
-            test_conn,
-            "machine_experiment_run",
-            caller="test.machine_experiment_run",
-        ) == "r-old"
     finally:
         test_conn.close()
 
@@ -907,34 +785,3 @@ def test_activity_content_selector_uses_producer_source_name() -> None:
         for rid, day, stamp in [("old", 1, 1), ("new", 20, 2)]:
             conn.execute("INSERT INTO substrate_source_status VALUES (?, ?, 'ok', ?, ?, ?)", [rid, SOURCE_ACTIVITY_CONTENT, datetime(2026, 2, stamp, tzinfo=timezone.utc), date(2026, 1, day), date(2026, 1, day + (2 if rid == 'old' else 1))])
         assert best_materialized_refresh_id(conn, "activity_content_day", caller="test", start=date(2026, 1, 20), end=date(2026, 1, 21)) == "new"
-
-
-@pytest.mark.parametrize("name,source", [
-    ("machine_metrics_daily", "machine"),
-    ("machine_metrics_by_context", "machine"),
-    ("machine_memory_breakdown", "machine"),
-    ("machine_pressure_explain", "machine"),
-    ("machine_pressure_report", "machine"),
-    ("machine_service_state_summary", "machine_service_state"),
-])
-def test_machine_readers_distinguish_missing_generation_from_empty(name, source, tmp_path, monkeypatch) -> None:
-    from lynchpin.core.errors import MaterializationError
-    from lynchpin.mcp.tools import machine_status
-    from lynchpin.substrate.connection import apply_schema, connect
-
-    db = tmp_path / "missing.duckdb"
-    empty_db = tmp_path / "empty.duckdb"
-    # Construct both non-serving fixture databases before selecting a canonical path.
-    with connect(db) as conn:
-        apply_schema(conn)
-    with connect(empty_db) as conn:
-        apply_schema(conn)
-        conn.execute("INSERT INTO substrate_source_status (refresh_id, source, kind, status, row_count, window_start, window_end, recorded_at) VALUES ('empty', ?, 'source', 'empty', 0, DATE '2026-05-01', DATE '2026-06-01', CURRENT_TIMESTAMP)", [source])
-    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: db)
-    monkeypatch.setattr("lynchpin.mcp.tools._utils.ensure_substrate_materialized_for_read", lambda **_kwargs: {"status": "ready"})
-    read = getattr(machine_status, name)
-    with pytest.raises(MaterializationError, match="no materialized generation"):
-        read(start="2026-05-01", end="2026-05-31")
-    monkeypatch.setattr("lynchpin.substrate.connection.substrate_path", lambda: empty_db)
-    # A successful empty source remains a normal empty response.
-    read(start="2026-05-01", end="2026-05-31")

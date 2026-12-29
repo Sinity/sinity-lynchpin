@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 from ..core.config import get_config
 from ..core.evidence import CostClass, ReadinessStatus, SourceReadiness, SourceReadinessReport
@@ -178,7 +177,6 @@ def source_readiness(
             coverage=coverage.get("substance"),
         ),
         _machine_source(window=(start, materialization_end)),
-        _xtask_history_source(),
         _sinnix_runtime_inventory_source(),
         _analysis_source(include_inventory=include_analysis_inventory),
         _github_source(
@@ -534,69 +532,6 @@ def _machine_promotion_staleness(*, max_lag_hours: float = 24.0, window: tuple[d
     return tuple(caveats)
 
 
-def _xtask_history_source() -> SourceReadiness:
-    from contextlib import closing
-    from sqlite3 import connect as sqlite_connect
-
-    from ..sources.xtask_history import xtask_history_path
-
-    path = xtask_history_path()
-    if not path.exists():
-        return SourceReadiness(
-            source="xtask_history",
-            status="missing",
-            reason="the devkit run history store is missing",
-            cost="materialized",
-        )
-
-    invocation_count = 0
-    stage_count = 0
-    test_set_count = 0
-    test_row_count = 0
-    workspace_count = 0
-    first_seen: date | None = None
-    last_seen: date | None = None
-    caveats: list[str] = []
-    try:
-        with closing(sqlite_connect(f"file:{path}?mode=ro", uri=True)) as conn:
-            inv, first_raw, last_raw, workspaces = conn.execute(
-                "SELECT COUNT(*),"
-                " strftime('%Y-%m-%d', MIN(started_ms) / 1000, 'unixepoch'),"
-                " strftime('%Y-%m-%d', MAX(started_ms) / 1000, 'unixepoch'),"
-                " COUNT(DISTINCT checkout) FROM runs"
-            ).fetchone()
-            invocation_count = int(inv or 0)
-            stage_count = _sqlite_count(conn, "stages")
-            test_set_count = _sqlite_count(conn, "test_sets")
-            test_row_count = _sqlite_count(conn, "test_results")
-            first_seen = _iso_date(first_raw)
-            last_seen = _iso_date(last_raw)
-            workspace_count = int(workspaces or 0)
-    except Exception as exc:
-        caveats.append(str(exc))
-
-    status: ReadinessStatus = "available" if invocation_count else "partial"
-    reason = (
-        f"{invocation_count} runs across {workspace_count} checkout(s), "
-        f"{stage_count} stages, {test_set_count} runs with test sets, "
-        f"{test_row_count} failed, flaky or skipped test results"
-    )
-    if invocation_count == 0:
-        reason = "the devkit run history store is present but contains no runs"
-    caveats.append("xtask history is observational operator telemetry, not a controlled benchmark")
-    return SourceReadiness(
-        source="xtask_history",
-        status=status,
-        reason=reason,
-        cost="materialized",
-        path=str(path),
-        count=invocation_count,
-        first_date=first_seen,
-        last_date=last_seen,
-        caveats=tuple(caveats),
-    )
-
-
 def _sinnix_runtime_inventory_source() -> SourceReadiness:
     from ..sources.sinnix_runtime_inventory import readiness as inventory_readiness
 
@@ -644,43 +579,6 @@ def _line_count(path: Path) -> int | None:
             return sum(1 for _ in handle)
     except OSError:
         return None
-
-
-def _sqlite_count(conn: Any, table: str) -> int:
-    try:
-        row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
-    except Exception:
-        return 0
-    return int(row[0] or 0) if row else 0
-
-
-def _iso_date(value: object) -> date | None:
-    if value is None:
-        return None
-    text = str(value)
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
-    except ValueError:
-        try:
-            return date.fromisoformat(text[:10])
-        except ValueError:
-            return None
-
-
-def _min_date(left: date | None, right: date | None) -> date | None:
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return min(left, right)
-
-
-def _max_date(left: date | None, right: date | None) -> date | None:
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return max(left, right)
 
 
 def _coverage_window(item: SourceReadiness) -> str:

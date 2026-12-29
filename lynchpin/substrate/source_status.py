@@ -27,10 +27,6 @@ SOURCE_MACHINE_PROCESS_IO_DELTA = "machine_process_io_delta_sample"
 SOURCE_MACHINE_PROCESS_MEMORY = "machine_process_memory_sample"
 SOURCE_MACHINE_CGROUP_MEMORY = "machine_cgroup_memory_sample"
 SOURCE_MACHINE_KILL_EVENT = "machine_kill_event"
-SOURCE_MACHINE_EXPERIMENTS = "machine_experiments"
-SOURCE_SINNIX_GENERATION = "sinnix_generation"
-SOURCE_BORG_DRILL = "borg_drill_run"
-SOURCE_WORK_OBSERVATIONS = "work_observations"
 
 ALL_SOURCE_IDS = frozenset(PROMOTION_STAGE_NAMES)
 
@@ -44,7 +40,6 @@ MACHINE_SOURCE_IDS = frozenset(
         SOURCE_MACHINE_PROCESS_MEMORY,
         SOURCE_MACHINE_CGROUP_MEMORY,
         SOURCE_MACHINE_KILL_EVENT,
-        SOURCE_MACHINE_EXPERIMENTS,
     }
 )
 

@@ -9,7 +9,6 @@ def test_promote_machine_metric_samples_round_trip(tmp_path):
     from lynchpin.substrate.connection import apply_schema, connect
     from lynchpin.substrate.machine import promote_machine_metric_samples
     from lynchpin.substrate.machine import load_machine_metric_samples
-    from lynchpin.substrate.machine import load_machine_memory_breakdown
 
     db = tmp_path / "sub.duckdb"
     sample = MachineMetricSample(
@@ -59,7 +58,6 @@ def test_promote_machine_metric_samples_round_trip(tmp_path):
             """
         ).fetchone()
         loaded = load_machine_metric_samples(conn, refresh_id="r1")
-        memory = load_machine_memory_breakdown(conn, refresh_id="r1", limit=10)
 
     assert row[0] == "sinnix-prime"
     assert row[1] == 16.5
@@ -87,117 +85,6 @@ def test_promote_machine_metric_samples_round_trip(tmp_path):
     assert loaded[0].swap_used_mb == 1536
     assert loaded[0].io_psi_some_total_us == 12345.0
     assert loaded[0].gap_codes == ("fan.hwmon_unavailable",)
-    assert len(memory) == 1
-    assert memory[0]["mem_total_mb"] == 32000
-    assert memory[0]["mem_used_mb"] == 15000
-    assert memory[0]["mem_anon_mb"] == 9000
-    assert memory[0]["mem_file_cache_mb"] == 4200
-    assert memory[0]["mem_slab_reclaimable_mb"] == 700
-    assert memory[0]["mem_slab_unreclaimable_mb"] == 300
-
-
-def test_load_machine_memory_breakdown_filters_exact_timestamps_without_default_limit(
-    tmp_path,
-):
-    from lynchpin.sources.machine import MachineMetricSample
-    from lynchpin.substrate.connection import apply_schema, connect
-    from lynchpin.substrate.machine import load_machine_memory_breakdown
-    from lynchpin.substrate.machine import promote_machine_metric_samples
-
-    db = tmp_path / "sub.duckdb"
-
-    def sample(hour: int) -> MachineMetricSample:
-        return MachineMetricSample(
-            observed_at=datetime(2026, 5, 12, hour, 0, tzinfo=timezone.utc),
-            host="sinnix-prime",
-            boot_id="boot-a",
-            source="machine.telemetry",
-            source_schema_version=4,
-            mem_total_mb=32000,
-            mem_used_mb=10_000 + hour,
-            mem_avail_mb=20_000 - hour,
-        )
-
-    with connect(db) as conn:
-        apply_schema(conn)
-        assert (
-            promote_machine_metric_samples(
-                conn,
-                refresh_id="r1",
-                samples=[sample(hour) for hour in range(6)],
-            )
-            == 6
-        )
-        rows = load_machine_memory_breakdown(
-            conn,
-            refresh_id="r1",
-            start=datetime(2026, 5, 12, 2, 0, tzinfo=timezone.utc),
-            end=datetime(2026, 5, 12, 4, 0, tzinfo=timezone.utc),
-        )
-
-    assert [row["mem_used_mb"] for row in rows] == [10004, 10003, 10002]
-
-
-def test_promote_machine_experiment_runs_round_trip(tmp_path):
-    from lynchpin.sources.machine_experiments import MachineExperimentRun
-    from lynchpin.substrate.connection import apply_schema, connect
-    from lynchpin.substrate.machine import promote_machine_experiment_runs
-    from lynchpin.substrate.machine import load_machine_experiment_runs
-
-    db = tmp_path / "sub.duckdb"
-    run = MachineExperimentRun(
-        run_id="run-1",
-        run_group_id="grp1",
-        host="sinnix-prime",
-        workload="sinex.xtask",
-        command=("xtask", "test"),
-        cwd="/realm/project/sinex",
-        started_at=datetime(2026, 5, 12, 12, 0, tzinfo=timezone.utc),
-        ended_at=datetime(2026, 5, 12, 12, 1, tzinfo=timezone.utc),
-        monotonic_started_ns=1,
-        monotonic_ended_ns=60_000_000_000,
-        exit_status=0,
-        execution_outcome={"status": "success"},
-        service_profile="full",
-        cache_profile="warm",
-        measurement_context={"host_boot_id": "boot1"},
-        planned_treatment={"turbo": "on"},
-        nix_internal_json_path="/tmp/run-1/nix-internal-json.ndjson",
-        git_root="/realm/project/sinex",
-        git_head="abc123",
-        git_branch="master",
-        git_dirty=True,
-        pre_state={"cpu": {"governor": "performance"}},
-        post_state={"cpu": {"governor": "performance"}},
-        notes=("smoke",),
-        validation_status="invalid",
-        validation_issues=("fixture issue",),
-        validation_warnings=("fixture warning",),
-        manifest_validation={"valid": False, "issues": ["fixture issue"]},
-        manifest_path=tmp_path / "run-1" / "manifest.json",
-    )
-    with connect(db) as conn:
-        apply_schema(conn)
-        assert promote_machine_experiment_runs(conn, refresh_id="r1", runs=[run]) == 1
-        loaded = load_machine_experiment_runs(conn, refresh_id="r1")
-
-    assert len(loaded) == 1
-    assert loaded[0]["run_id"] == "run-1"
-    assert loaded[0]["run_group_id"] == "grp1"
-    assert loaded[0]["command"] == ["xtask", "test"]
-    assert loaded[0]["monotonic_started_ns"] == 1
-    assert loaded[0]["monotonic_ended_ns"] == 60_000_000_000
-    assert loaded[0]["execution_outcome"] == '{"status": "success"}'
-    assert loaded[0]["measurement_context"] == '{"host_boot_id": "boot1"}'
-    assert loaded[0]["planned_treatment"] == '{"turbo": "on"}'
-    assert loaded[0]["nix_internal_json_path"] == "/tmp/run-1/nix-internal-json.ndjson"
-    assert loaded[0]["validation_status"] == "invalid"
-    assert loaded[0]["validation_issues"] == ["fixture issue"]
-    assert loaded[0]["validation_warnings"] == ["fixture warning"]
-    assert (
-        loaded[0]["manifest_validation"]
-        == '{"valid": false, "issues": ["fixture issue"]}'
-    )
 
 
 def test_promote_machine_gpu_samples_round_trip(tmp_path):
@@ -454,144 +341,6 @@ def test_promote_machine_cgroup_memory_samples_round_trip(tmp_path):
     assert loaded[0].cgroup_frozen == 1
 
 
-def test_machine_service_state_summary_reports_counter_deltas(tmp_path):
-    from lynchpin.substrate.connection import apply_schema, connect
-    from lynchpin.substrate.machine import load_machine_service_state_summary
-
-    db = tmp_path / "sub.duckdb"
-    with connect(db) as conn:
-        apply_schema(conn)
-        conn.execute(
-            """
-            INSERT INTO machine_service_state (
-                observed_at, host, unit, scope, active_state, sub_state,
-                memory_current_bytes, memory_anon_bytes, memory_file_bytes,
-                memory_kernel_bytes, cpu_usage_nsec, io_read_bytes,
-                io_write_bytes, refresh_id
-            ) VALUES
-                (?, 'host', 'below.service', 'system', 'active', 'running', 100, 70, 20, 10, 1000, 50, 10, 'r1'),
-                (?, 'host', 'below.service', 'system', 'active', 'running', 200, 120, 50, 30, 1750, 90, 25, 'r1')
-            """,
-            [
-                datetime(2026, 5, 12, 12, 0, tzinfo=timezone.utc),
-                datetime(2026, 5, 12, 12, 1, tzinfo=timezone.utc),
-            ],
-        )
-        rows = load_machine_service_state_summary(conn, refresh_id="r1")
-
-    assert len(rows) == 1
-    row = rows[0]
-    assert row[5] == 200
-    assert row[6] == 120
-    assert row[7] == 50
-    assert row[8] == 30
-    assert row[9] == 750
-    assert row[10] == 40
-    assert row[11] == 15
-    assert row[14] == 1750
-
-
-def test_machine_pressure_explainer_joins_metric_service_and_process_io(tmp_path):
-    from lynchpin.substrate.connection import apply_schema, connect
-    from lynchpin.substrate.machine import load_machine_pressure_explainer
-
-    db = tmp_path / "sub.duckdb"
-    observed_at = datetime(2026, 5, 12, 12, 0, tzinfo=timezone.utc)
-    with connect(db) as conn:
-        apply_schema(conn)
-        conn.execute(
-            """
-            INSERT INTO machine_metric_sample (
-                observed_at, host, boot_id, source, source_schema_version,
-                mem_total_mb, mem_used_mb, mem_avail_mb, mem_anon_mb,
-                mem_file_cache_mb, mem_slab_reclaimable_mb,
-                mem_slab_unreclaimable_mb, mem_dirty_mb, mem_writeback_mb,
-                mem_shmem_mb, swap_used_mb,
-                io_psi_some_avg10, io_psi_some_avg60,
-                io_psi_full_avg10, io_psi_full_avg60,
-                memory_psi_some_avg60, memory_psi_full_avg60,
-                refresh_id
-            ) VALUES (
-                ?, 'host', 'boot', 'machine.telemetry', 4,
-                32000, 18000, 14000, 8000,
-                16000, 1500,
-                500, 2, 0,
-                200, 256,
-                5.0, 8.0,
-                2.0, 3.0,
-                0.1, 0.0,
-                'r1'
-            )
-            """,
-            [observed_at],
-        )
-        conn.execute(
-            """
-            INSERT INTO machine_service_state (
-                observed_at, host, boot_id, unit, scope, active_state, sub_state,
-                memory_current_bytes, memory_anon_bytes, memory_file_bytes,
-                memory_kernel_bytes, refresh_id
-            ) VALUES (
-                ?, 'host', 'boot', 'transmission.service', 'system', 'active', 'running',
-                2097152000, 104857600, 1887436800, 104857600, 'r1'
-            )
-            """,
-            [observed_at],
-        )
-        conn.execute(
-            """
-            INSERT INTO machine_process_io_delta_sample (
-                observed_at, host, boot_id, source_schema_version, interval_s,
-                pid, process_start_time_ticks, comm, unit, scope, command_line,
-                read_bytes_delta, write_bytes_delta, cancelled_write_bytes_delta,
-                read_chars_delta, write_chars_delta,
-                read_syscalls_delta, write_syscalls_delta,
-                total_bytes_delta, total_syscalls_delta, refresh_id
-            ) VALUES (
-                ?, 'host', 'boot', 4, 10.0,
-                123, 456, 'codex', 'session.scope', 'user', 'codex exec',
-                104857600, 209715200, 0,
-                4096, 8192,
-                10, 20,
-                314572800, 30, 'r1'
-            )
-            """,
-            [observed_at],
-        )
-        conn.execute(
-            """
-            INSERT INTO machine_process_memory_sample (
-                observed_at, host, boot_id, source_schema_version,
-                pid, process_start_time_ticks, comm, unit, scope, command_line,
-                rss_kb, pss_kb, pss_anon_kb, pss_file_kb, pss_shmem_kb,
-                private_clean_kb, private_dirty_kb,
-                shared_clean_kb, shared_dirty_kb, swap_kb, refresh_id
-            ) VALUES (
-                ?, 'host', 'boot', 4,
-                123, 456, 'codex', 'session.scope', 'user', 'codex exec',
-                409600, 307200, 204800, 81920, 20480,
-                10240, 194560,
-                40960, 61440, 0, 'r1'
-            )
-            """,
-            [observed_at],
-        )
-
-        windows = load_machine_pressure_explainer(conn, refresh_id="r1", focus="io")
-
-    assert len(windows) == 1
-    assert windows[0]["metric"]["mem_file_cache_mb"] == 16000
-    assert (
-        "reclaimable cache/slab exceeds anonymous process memory" in windows[0]["notes"]
-    )
-    assert windows[0]["top_services_by_memory"][0]["unit"] == "transmission.service"
-    assert windows[0]["top_services_by_memory"][0]["max_file_mib"] == 1800
-    assert windows[0]["top_process_io_deltas"][0]["comm"] == "codex"
-    assert windows[0]["top_process_io_deltas"][0]["total_mib_delta"] == 300
-    assert windows[0]["top_processes_by_pss"][0]["comm"] == "codex"
-    assert windows[0]["top_processes_by_pss"][0]["pss_mib"] == 300
-
-
 def test_promote_machine_network_samples_round_trip(tmp_path):
     from lynchpin.sources.machine import MachineNetworkSample
     from lynchpin.substrate.connection import apply_schema, connect
@@ -627,38 +376,6 @@ def test_promote_machine_network_samples_round_trip(tmp_path):
     assert len(loaded) == 1
     assert loaded[0].interface == "enp6s0"
     assert loaded[0].pmtu_1492 is True
-
-
-def test_load_bufferbloat_daily_filters_refresh_id(tmp_path):
-    from lynchpin.substrate.connection import apply_schema, connect
-    from lynchpin.substrate.machine import load_bufferbloat_daily
-
-    db = tmp_path / "sub.duckdb"
-    with connect(db) as conn:
-        apply_schema(conn)
-        for refresh_id, avg_ms in (("old-rid", 100.0), ("new-rid", 10.0)):
-            conn.execute(
-                """
-                INSERT INTO machine_network_sample (
-                    observed_at, host, boot_id, source_schema_version,
-                    interface, gateway_ip, ping, bloat, iface, nic, tcp,
-                    dns_ms, pmtu_1492, conntrack, gap_codes, refresh_id
-                ) VALUES (?, 'sinnix-prime', 'boot-a', 1,
-                    'enp6s0', '192.168.1.1', '{}', ?, '{}', '{}', '{}',
-                    NULL, NULL, '{}', [], ?)
-                """,
-                [
-                    datetime(2026, 5, 12, 12, 0, tzinfo=timezone.utc),
-                    {"avg_ms": avg_ms, "loss": 0.0},
-                    refresh_id,
-                ],
-            )
-
-        rows = load_bufferbloat_daily(conn, refresh_id="new-rid")
-
-    assert len(rows) == 1
-    assert rows[0][2] == 1
-    assert rows[0][3] == 10.0
 
 
 def _seed_live_sqlite(path, tables_and_max_observed_at):
@@ -1117,18 +834,15 @@ def test_incremental_watermark_appends_new_day_without_full_rescan(
         )
 
 
-def test_slow_fallback_failure_records_exact_stage_and_experiments_continue(
+def test_slow_fallback_failure_records_exact_stage(
     monkeypatch,
 ):
-    """A fallback exception cannot hide the independent experiment stage."""
     import duckdb
 
     from lynchpin.analysis.active import substrate_promote_machine as machine_promote
     from lynchpin.substrate.source_status import (
         SOURCE_MACHINE,
-        SOURCE_MACHINE_EXPERIMENTS,
         SourceSelection,
-        record_source_status,
     )
     from lynchpin.substrate.connection import apply_schema
 
@@ -1140,21 +854,6 @@ def test_slow_fallback_failure_records_exact_stage_and_experiments_continue(
         lambda *args: (_ for _ in ()).throw(RuntimeError("slow path checkpoint fixture")),
     )
 
-    def promote_experiments(conn, refresh_id, window_start, window_end, counts, selection):
-        counts["machine_experiment_runs"] = 1
-        record_source_status(
-            conn,
-            refresh_id=refresh_id,
-            source=SOURCE_MACHINE_EXPERIMENTS,
-            status="ok",
-            reason=None,
-            row_count=1,
-            window_start=window_start,
-            window_end=window_end,
-        )
-
-    monkeypatch.setattr(machine_promote, "_promote_experiments", promote_experiments)
-
     with duckdb.connect() as conn:
         apply_schema(conn)
         machine_promote.promote_machine_tables(
@@ -1164,7 +863,7 @@ def test_slow_fallback_failure_records_exact_stage_and_experiments_continue(
             window_end=date(2026, 5, 1),
             counts={},
             selection=SourceSelection.from_collection(
-                {SOURCE_MACHINE, SOURCE_MACHINE_EXPERIMENTS}
+                {SOURCE_MACHINE}
             ),
         )
 
@@ -1200,12 +899,10 @@ def test_slow_fallback_failure_records_exact_stage_and_experiments_continue(
         "error",
         "RuntimeError: slow path checkpoint fixture",
     )
-    assert steps["promote_machine_experiments"] == ("success", "finished")
     assert statuses[SOURCE_MACHINE] == (
         "error",
         "RuntimeError: slow path checkpoint fixture",
     )
-    assert statuses[SOURCE_MACHINE_EXPERIMENTS] == ("ok", None)
 
 
 def test_slow_table_stages_continue_and_keep_exact_failed_stage_evidence(
@@ -1587,12 +1284,6 @@ def test_machine_lineage_typed_readers_resolve_new_identity(tmp_path, table):
         records = readers[table](conn, refresh_id="child")
         assert [record.observed_at.day for record in records] == [2, 3, 4]
         assert len(readers[table](conn, refresh_id="parent")) == 3
-        if table == "machine_metric_sample":
-            daily = machine.load_machine_metric_daily(conn, refresh_id="child")
-            assert [row[0].day for row in daily] == [2, 3, 4]
-        if table == "machine_service_state":
-            summary = machine.load_machine_service_state_summary(conn, refresh_id="child")
-            assert summary[0][3] == 3
         insert("grandchild", 4, 30)
         record_machine_partition(conn, table=table, refresh_id="grandchild", predecessor="child", replacement_start=date(2026, 5, 4), window_start=date(2026, 5, 2), window_end=date(2026, 5, 4))
         assert [record.observed_at.day for record in readers[table](conn, refresh_id="grandchild")] == [2, 3, 4]

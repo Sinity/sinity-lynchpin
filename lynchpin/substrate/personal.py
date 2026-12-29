@@ -662,10 +662,8 @@ __all__ = [
     "promote_activity_content_buckets",
     "promote_activity_content_days",
     "promote_activity_title_usage",
-    "promote_borg_drill_runs",
     "promote_operator_day_rows",
     "promote_personal_daily_signals",
-    "promote_sinnix_generations",
     "promote_spotify_daily_rows",
     "promote_title_classifications_from_path",
     "TitleClassificationPromotion",
@@ -998,66 +996,6 @@ def promote_activity_title_usage(
         predecessor_refresh_id=previous_refresh_id, replacement=None,
         tombstones=previous.keys() - current.keys(), logical_row_count=len(current),
         batch_size=10_000,
-    )
-
-
-# ── sinnix_generation ──────────────────────────────────────────────────────────
-
-
-def promote_sinnix_generations(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-    records: Iterable[Any],
-) -> int:
-    """INSERT sinnix_generation rows, idempotent on refresh_id."""
-    return promote_rows(
-        conn,
-        table="sinnix_generation",
-        columns=("host", "generation", "activated_at", "store_path",
-                 "sinnix_revision", "nixos_label"),
-        refresh_id=refresh_id,
-        rows=records,
-        extractor=lambda r: (
-            r.host or "",
-            r.generation or "unknown",
-            r.activated_at,
-            r.store_path or "",
-            r.sinnix_revision or "unknown",
-            r.nixos_label or "",
-        ),
-    )
-
-
-# ── borg_drill_run ─────────────────────────────────────────────────────────────
-
-
-def promote_borg_drill_runs(
-    conn: "duckdb.DuckDBPyConnection",
-    *,
-    refresh_id: str,
-    runs: Iterable[Any],
-) -> int:
-    """INSERT borg_drill_run rows, idempotent on refresh_id."""
-    return promote_rows(
-        conn,
-        table="borg_drill_run",
-        columns=("repo", "archive", "started_at", "ended_at",
-                 "duration_s", "exit_code", "status", "stderr_tail",
-                 "within_days"),
-        refresh_id=refresh_id,
-        rows=runs,
-        extractor=lambda r: (
-            r.repo or "",
-            r.archive or "",
-            r.started_at,
-            r.ended_at,
-            int(r.duration_s or 0),
-            int(r.exit_code or 0),
-            r.status or "unknown",
-            r.stderr_tail or "",
-            int(r.within_days or 0),
-        ),
     )
 
 

@@ -20,7 +20,7 @@ availability, coverage, provenance, iterators, and source-local summaries.
 | Family | Representative modules | Evidence exposed |
 | --- | --- | --- |
 | Workstation activity | `activitywatch`, `terminal`, `clipboard`, `keylog`, `arbtt` | Focus spans, commands, sessions, recordings, input/activity events. |
-| Code and delivery | `git`, `github`, `github_context`, `xtask_history` | Commits, files, reviews, issues/PRs, build/test history. |
+| Code and delivery | `git`, `github`, `github_context` | Commits, files, reviews, issues and pull requests. |
 | Machine state | `machine`, `machine_experiments`, `service_health`, `sinnix_generations` | Metrics, pressure, services, experiments, backups, generations. |
 | Web and reading | `web`, `takeout_chrome`, `bookmarks`, `raindrop_live` | Visits, domains, bookmarks, content metadata, daily activity. |
 | Communications | `communications`, `gmail_takeout`, `irc`, `outlook`, `sms`, export adapters | Events, threads, daily counts, provenance. |
@@ -280,18 +280,6 @@ lynchpin-substack materialize
 - Generated analysis claims carry their artifact and refresh provenance.
 - A legacy format leaves active discovery only after its canonical replacement
   is verified and the migration is complete.
-
-## AgentCTL job observations
-
-Sinex verification history and AgentCTL job observations share the `work_observation` model. Each source preserves its own identity, revision, scope, status and timings. Sinex stages and per-test results remain separate tables. Missing observations stay unavailable rather than becoming successful runs. Readers compare outcomes across those status vocabularies with `run_succeeded` (or its SQL form) in `lynchpin.substrate.work_observations`; a running, skipped or unrecognised status is neither a success nor a failure.
-
-Historical work-observation windows keep their exclusive end; only a query ending on the current day includes its live tail. A missing configured Sinex ledger is unavailable coverage, distinct from an observed empty ledger.
-
-AgentCTL is an owner-native, continuous work-observation source. Lynchpin reads only the native JSON rows from `agentctl job list --json --all`. The materialization audit reports this as a live read-only route, never as a Lynchpin materializer or a filesystem product. Each promoted row has the durable job ID, public project, the declared operation name, lifecycle phase, process timestamps when published, a hash over the sanitized public record, and route provenance. The operation is what makes per-operation duration and regression questions answerable inside the substrate instead of only through an external join on the job ID; `label` is exactly `project:operation` and is deliberately not carried as a second representation. When `started_at` is absent, `enqueued_at` is retained as the observation timestamp with an explicit caveat; it does not establish process start. The route does not publish artifact refs, host identity, resource metrics, or snapshot identity. A substrate refresh remains the generation boundary.
-
-The adapter never reads private launch files, raw job records, prompts, shell argv, environment values, logs, or result payloads. The native route does not expose a restart/recovery marker or Polylogue/Sinex receipt refs, so those fields remain unavailable rather than inferred.
-
-This source is read-only. Materialization has no route to schedule, cancel, wait for, or supervise jobs. A job-list response is current durable lifecycle state, not a complete lifecycle event stream.
 
 ### Phone and band queries
 

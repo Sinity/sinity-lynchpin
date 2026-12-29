@@ -21,7 +21,6 @@ from .core.materialization_report import write_materialization_report
 from .core.materialization_intelligence import (
     analysis_materialization_policies,
     executable_steps,
-    machine_materialization_policies,
     materialization_plan_for_dag,
     render_materialization_plan,
 )
@@ -40,38 +39,11 @@ from .claim_calibration import write_claim_calibration
 from .ecosystem import cli as ecosystem_cli
 from .google_takeout_mining import write_google_takeout_retrospective
 from .keylog import DEFAULT_HYPRLAND_BINDINGS, write_keylog_analysis
-from .machine.attribution import export_below_windows_for_pressure_episodes, write_below_attribution_analysis
-from .machine.attribution_candidates import write_machine_attribution_candidates
-from .machine.baselines import write_machine_observational_baselines
 from .machine.below import DEFAULT_STABILITY_ROOT, export_live_below_window, write_below_analysis
-from .machine.benchmark_manifest_bundle import (
-    analyze_machine_benchmark_manifest_bundle,
-    export_machine_benchmark_manifest_bundle,
-    write_machine_benchmark_manifest_bundle,
-)
-from .machine.benchmark_execution_handoff import write_machine_benchmark_execution_handoff
-from .machine.benchmark_execution import write_selected_benchmark_execution
-from .machine.benchmark_plans import write_machine_benchmark_plans
-from .machine.benchmark_preflight import write_machine_benchmark_preflight
-from .machine.command_performance import write_command_performance_analysis
-from .machine.devshell import write_devshell_performance_analysis
-from .machine.context import write_machine_context_analysis
-from .machine.episodes import write_machine_episode_analysis
-from .machine.experiment_manifest_diagnostics import write_machine_experiment_manifest_diagnostics
-from .machine.experiments import write_machine_experiment_claims
-from .machine.observational import write_observational_command_deltas
-from .machine.readiness import DEFAULT_BIOS_BOUNDARY, write_machine_analysis_readiness
-from .machine.states import write_machine_work_state_analysis
-from .machine.status import machine_status_payload
-from .machine.support_assessment import write_machine_support_assessment
 from .machine.telemetry import write_machine_telemetry_analysis
-from .active.substrate_promote import run_substrate_promote
-from lynchpin.substrate.source_status import SOURCE_MACHINE, SOURCE_MACHINE_EXPERIMENTS
-from .machine.work_observations import write_work_observation_analysis
 from .personal_interest_fusion import write_personal_interest_trace
 from .projects import cli as projects_cli
 from .materialize import _rolling_window, current_state_dag, machine_analysis_dag, personal_reports_dag
-from .workflow_mechanics import write_workflow_mechanics_report
 
 ANALYSIS_SPEC = os.path.join(os.path.dirname(__file__), 'analysis_spec.json')
 
@@ -181,16 +153,6 @@ def _register_machine(app: typer.Typer) -> None:
         analysis = write_machine_telemetry_analysis(target, start=_opt_date(start), end=_opt_date(end))
         print(f"machine-telemetry: {analysis.coverage.sample_count} metric samples -> {target}")
 
-    @app.command("machine-episodes", help="Detect typed machine-state episodes from telemetry substrate rows")
-    def _machine_episodes(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_episode_analysis.json'))
-        analysis = write_machine_episode_analysis(target, start=_opt_date(start), end=_opt_date(end))
-        print(f"machine-episodes: {len(analysis.episodes)} episodes -> {target}")
-
     @app.command("machine-below", help="Build bounded below process/cgroup analysis from exported windows")
     def _machine_below(
         root: str = typer.Option(str(DEFAULT_STABILITY_ROOT), "--root"),
@@ -230,526 +192,6 @@ def _register_machine(app: typer.Typer) -> None:
                 print(f"error: {error}", file=sys.stderr)
             raise typer.Exit(1)
 
-    @app.command("machine-below-attribution", help="Join typed machine episodes to bounded below capture windows")
-    def _machine_below_attribution(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        root: str = typer.Option(str(DEFAULT_STABILITY_ROOT), "--root"),
-        top_n: int = typer.Option(5, "--top-n"),
-        max_attributions: int = typer.Option(500, "--max-attributions"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_below_attribution.json'))
-        analysis = write_below_attribution_analysis(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            root=Path(root),
-            top_n=top_n,
-            max_attributions=max_attributions,
-        )
-        print(
-            "machine-below-attribution: "
-            f"bounded={analysis.attributed_episode_count}/{analysis.pressure_episode_count} pressure episodes; "
-            f"workload_resource={analysis.workload_resource_attributed_pressure_episode_count}/{analysis.pressure_episode_count}; "
-            f"residual={analysis.residual_unattributed_pressure_episode_count} -> {target}"
-        )
-
-    @app.command(
-        "machine-below-export-pressure-windows",
-        help="Plan or export below windows for high-severity unattributed pressure episodes",
-    )
-    def _machine_below_export_pressure_windows(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        root: str = typer.Option(str(DEFAULT_STABILITY_ROOT), "--root"),
-        limit: int = typer.Option(10, "--limit"),
-        padding_seconds: int = typer.Option(60, "--padding-seconds"),
-        min_duration_seconds: int = typer.Option(120, "--min-duration-seconds"),
-        top_n: int = typer.Option(20, "--top-n"),
-        timeout_s: int = typer.Option(60, "--timeout-s"),
-        dry_run: bool = typer.Option(True, "--dry-run/--write"),
-    ) -> None:
-        exports = export_below_windows_for_pressure_episodes(
-            start=_opt_date(start),
-            end=_opt_date(end),
-            root=Path(root),
-            limit=limit,
-            padding_seconds=padding_seconds,
-            min_duration_seconds=min_duration_seconds,
-            top_n=top_n,
-            timeout_s=timeout_s,
-            dry_run=dry_run,
-        )
-        failed = sum(1 for item in exports if item.export and item.export.errors)
-        succeeded = sum(1 for item in exports if item.export and not item.export.errors)
-        if dry_run:
-            print(f"machine-below-export-pressure-windows: planned {len(exports)} windows")
-        else:
-            print(
-                "machine-below-export-pressure-windows: "
-                f"attempted {len(exports)} windows; succeeded={succeeded}; failed={failed}"
-            )
-        any_errors = False
-        for item in exports:
-            plan = item.plan
-            print(
-                f"{plan.capture_id} {plan.episode_kind} severity={plan.severity:.3f} "
-                f"begin={plan.begin.strftime('%Y-%m-%d %H:%M:%S')} "
-                f"end={plan.end.strftime('%Y-%m-%d %H:%M:%S')}"
-            )
-            if item.export and item.export.errors:
-                any_errors = True
-                for error in item.export.errors:
-                    print(f"error: {plan.capture_id}: {error}", file=sys.stderr)
-        if any_errors:
-            raise typer.Exit(code=1)
-
-    @app.command("machine-context", help="Join typed machine episodes to development/activity windows")
-    def _machine_context(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        max_windows: int = typer.Option(500, "--max-windows"),
-        include_ambient_sources: bool = typer.Option(
-            False,
-            "--include-ambient-sources/",
-            help="Include terminal/git/ActivityWatch ambient context windows",
-        ),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_context_windows.json'))
-        analysis = write_machine_context_analysis(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            max_windows=max_windows,
-            include_ambient_sources=include_ambient_sources,
-        )
-        print(f"machine-context: {analysis.windows_with_machine_episodes}/{analysis.window_count} windows with episodes -> {target}")
-
-    @app.command("machine-work-states", help="Build typed machine/work state windows from machine context artifacts")
-    def _machine_work_states(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        context: str | None = typer.Option(None, "--context"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_work_state_windows.json'))
-        context_path = Path(context) if context else None
-        analysis = write_machine_work_state_analysis(target, start=_opt_date(start), end=_opt_date(end), context_path=context_path)
-        print(f"machine-work-states: {analysis.window_count} state windows -> {target}")
-
-    @app.command("machine-work-observations", help="Build xtask work-observation summaries from substrate rows")
-    def _machine_work_observations(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_work_observations.json'))
-        payload = write_work_observation_analysis(target, start=_opt_date(start), end=_opt_date(end))
-        print(
-            "machine-work-observations: "
-            f"{len(payload['daily'])} daily groups, "
-            f"{len(payload['stage_summaries'])} stage summaries -> {target}"
-        )
-
-    @app.command("workflow-mechanics", help="Build workflow retry/command mechanics from work observations")
-    def _workflow_mechanics(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        project: str | None = typer.Option(None, "--project"),
-        refresh_id: str | None = typer.Option(None, "--refresh-id"),
-        retry_gap_min: int = typer.Option(20, "--retry-gap-min"),
-        limit: int = typer.Option(100, "--limit"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path("workflow_mechanics.json"))
-        report = write_workflow_mechanics_report(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            project=project,
-            refresh_id=refresh_id,
-            retry_gap_min=retry_gap_min,
-            limit=limit,
-        )
-        print(
-            "workflow-mechanics: "
-            f"{report.invocation_count} invocations, "
-            f"{report.retry_chain_count} retry chains -> {target}"
-        )
-
-    @app.command("command-performance", help="Build command runtime outcomes joined to machine/work states")
-    def _command_performance(
-        start: str = typer.Option(..., "--start"),
-        end: str = typer.Option(..., "--end"),
-        state_path: str | None = typer.Option(None, "--state-path"),
-        max_commands: int = typer.Option(1000, "--max-commands"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('command_performance_windows.json'))
-        sp = Path(state_path) if state_path else None
-        analysis = write_command_performance_analysis(
-            target,
-            start=_parse_date(start),
-            end=_parse_date(end),
-            state_path=sp,
-            max_commands=max_commands,
-        )
-        print(f"command-performance: {analysis.command_count} commands -> {target}")
-
-    @app.command("machine-observational-deltas", help="Build observational command-performance deltas by machine state")
-    def _machine_observational_deltas(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        command_path: str | None = typer.Option(None, "--command-path"),
-        min_cohort_size: int = typer.Option(2, "--min-cohort-size"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_observational_deltas.json'))
-        cp = Path(command_path) if command_path else None
-        analysis = write_observational_command_deltas(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            command_path=cp,
-            min_cohort_size=min_cohort_size,
-        )
-        print(f"machine-observational-deltas: {len(analysis.deltas)} deltas -> {target}")
-
-    @app.command("machine-attribution-candidates", help="Build non-causal machine attribution candidate set")
-    def _machine_attribution_candidates(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        limit: int = typer.Option(25, "--limit"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_attribution_candidates.json'))
-        analysis = write_machine_attribution_candidates(target, start=_opt_date(start), end=_opt_date(end), limit=limit)
-        print(f"machine-attribution-candidates: {analysis.candidate_count} candidates -> {target}")
-
-    @app.command("machine-benchmark-plans", help="Build controlled-benchmark plans from attribution candidates")
-    def _machine_benchmark_plans(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        limit: int = typer.Option(10, "--limit"),
-        repeats_per_cell: int = typer.Option(3, "--repeats-per-cell"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_benchmark_plans.json'))
-        analysis = write_machine_benchmark_plans(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            repeats_per_cell=repeats_per_cell,
-            limit=limit,
-        )
-        print(
-            "machine-benchmark-plans: "
-            f"{analysis.ready_plan_count}/{analysis.plan_count} ready -> {target}"
-        )
-
-    @app.command("machine-benchmark-bundle", help="Build exportable benchmark manifest templates")
-    def _machine_benchmark_bundle(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        plans: str | None = typer.Option(None, "--plans"),
-        limit: int = typer.Option(10, "--limit"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_benchmark_manifest_bundle.json'))
-        analysis = write_machine_benchmark_manifest_bundle(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            plans_path=Path(plans) if plans else None,
-            limit=limit,
-        )
-        print(
-            "machine-benchmark-bundle: "
-            f"{analysis.group_count} groups, {analysis.run_template_count} run templates -> {target}"
-        )
-
-    @app.command("machine-benchmark-preflight", help="Validate benchmark manifest templates before export/execution")
-    def _machine_benchmark_preflight(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        bundle: str | None = typer.Option(None, "--bundle"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_benchmark_preflight.json'))
-        analysis = write_machine_benchmark_preflight(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            manifest_bundle_path=Path(bundle) if bundle else None,
-        )
-        print(
-            "machine-benchmark-preflight: "
-            f"{analysis.ready_run_count}/{analysis.run_count} runs ready, "
-            f"{analysis.issue_count} issues, {analysis.warning_count} warnings -> {target}"
-        )
-
-    @app.command("machine-benchmark-export", help="Export benchmark template manifests and run scripts; does not execute them")
-    def _machine_benchmark_export(
-        out_dir: str = typer.Option(..., "--out-dir"),
-        plans: str | None = typer.Option(None, "--plans"),
-        limit: int = typer.Option(10, "--limit"),
-        overwrite: bool = typer.Option(False, "--overwrite/"),
-        no_runner: bool = typer.Option(False, "--no-runner/"),
-    ) -> None:
-        bundle = analyze_machine_benchmark_manifest_bundle(
-            plans_path=Path(plans) if plans else None,
-            limit=limit,
-        )
-        written = export_machine_benchmark_manifest_bundle(
-            bundle,
-            Path(out_dir),
-            overwrite=overwrite,
-            write_runner=not no_runner,
-        )
-        print(
-            "machine-benchmark-export: "
-            f"{len(written)} files, {bundle.group_count} groups, "
-            f"{bundle.run_template_count} run templates -> {Path(out_dir)}"
-        )
-
-    @app.command("machine-benchmark-handoff", help="Build ranked controlled-benchmark execution handoff")
-    def _machine_benchmark_handoff(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        limit: int = typer.Option(10, "--limit"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_benchmark_execution_handoff.json'))
-        analysis = write_machine_benchmark_execution_handoff(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            limit=limit,
-        )
-        print(
-            "machine-benchmark-handoff: "
-            f"{analysis.ready_group_count}/{analysis.handoff_count} groups ready, "
-            f"{analysis.ready_run_count}/{analysis.run_template_count} runs ready -> {target}"
-        )
-
-    @app.command("machine-support-assessment", help="Rescore attribution support from benchmark and experiment evidence")
-    def _machine_support_assessment(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_support_assessment.json'))
-        analysis = write_machine_support_assessment(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-        )
-        print(
-            "machine-support-assessment: "
-            f"{analysis.assessment_count} assessments, "
-            f"{analysis.controlled_claim_count} controlled claims -> {target}"
-        )
-
-    @app.command("machine-benchmark-run-selected", help="Export, optionally execute, and rescore one ready benchmark group")
-    def _machine_benchmark_run_selected(
-        run_group_id: str | None = typer.Option(None, "--run-group-id"),
-        candidate_id: str | None = typer.Option(None, "--candidate-id"),
-        out_dir: str | None = typer.Option(None, "--out-dir"),
-        execute: bool = typer.Option(False, "--execute/--dry-run"),
-        materialize_after: bool = typer.Option(False, "--materialize-after/--no-materialize-after"),
-        overwrite: bool = typer.Option(False, "--overwrite/"),
-        require_ready: bool = typer.Option(True, "--require-ready/--allow-blocked"),
-        start: str | None = typer.Option(None, "--start"),
-        end: str | None = typer.Option(None, "--end"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path("machine_benchmark_selected_execution.json"))
-        result = write_selected_benchmark_execution(
-            target,
-            run_group_id=run_group_id,
-            candidate_id=candidate_id,
-            output_dir=Path(out_dir) if out_dir else None,
-            execute=execute,
-            materialize_after=materialize_after,
-            overwrite=overwrite,
-            require_ready=require_ready,
-            start=_opt_date(start),
-            end=_opt_date(end),
-        )
-        print(
-            "machine-benchmark-run-selected: "
-            f"{result.run_group_id} scripts={len(result.run_scripts)} "
-            f"execute={result.execute} materialize_after={result.materialize_after} -> {target}"
-        )
-
-    @app.command("devshell-performance", help="Build direnv/Nix devshell command performance view")
-    def _devshell_performance(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        command_path: str | None = typer.Option(None, "--command-path"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('devshell_performance.json'))
-        cp = Path(command_path) if command_path else None
-        analysis = write_devshell_performance_analysis(target, start=_opt_date(start), end=_opt_date(end), command_path=cp)
-        print(f"devshell-performance: {analysis.command_count} commands -> {target}")
-
-    @app.command("machine-baselines", help="Build observational machine telemetry baselines and era summaries")
-    def _machine_baselines(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_observational_baselines.json'))
-        analysis = write_machine_observational_baselines(target, start=_opt_date(start), end=_opt_date(end))
-        print(f"machine-baselines: {len(analysis.by_hour)} hour groups, {len(analysis.by_hardware_regime)} hardware regimes -> {target}")
-
-    @app.command("machine-experiments", help="Build manifest-backed machine experiment claim packs")
-    def _machine_experiments(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        refresh_id: str | None = typer.Option(None, "--refresh-id"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_experiment_claims.json'))
-        analysis = write_machine_experiment_claims(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            refresh_id=refresh_id,
-        )
-        print(f"machine-experiments: {analysis.controlled_claim_count}/{analysis.run_count} controlled claim packs -> {target}")
-
-    @app.command("machine-experiment-manifests", help="Audit raw experiment manifests before promotion/claiming")
-    def _machine_experiment_manifests(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        root: str | None = typer.Option(None, "--root"),
-        require_file_refs: bool = typer.Option(False, "--require-file-refs/"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_experiment_manifest_diagnostics.json'))
-        analysis = write_machine_experiment_manifest_diagnostics(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            root=Path(root) if root else None,
-            require_file_refs=require_file_refs,
-        )
-        print(
-            "machine-experiment-manifests: "
-            f"{analysis.source_loadable_count}/{analysis.manifest_count} source-loadable, "
-            f"{analysis.controlled_benchmark_valid_count} controlled-valid, "
-            f"{analysis.ad_hoc_observational_count} ad-hoc observational, "
-            f"{analysis.controlled_run_invalid_count} invalid executed -> {target}"
-        )
-
-    @app.command("machine-promote-experiments", help="Promote machine experiment manifests and metric samples into the DuckDB substrate")
-    def _machine_promote_experiments(
-        start: str = typer.Option(..., "--start"),
-        end: str = typer.Option(..., "--end"),
-    ) -> None:
-        start_date = _parse_date(start)
-        end_date = _parse_date(end)
-        result = run_substrate_promote(
-            commit_facts_file=resolve_analysis_path("active_commit_facts.json"),
-            file_changes_file=resolve_analysis_path("active_file_change_facts.json"),
-            symbol_changes_file=resolve_analysis_path("active_symbol_changes.json"),
-            refresh_id=f"machine-experiments:{start_date.isoformat()}:{end_date.isoformat()}",
-            window_start=start_date,
-            window_end=end_date,
-            sources={SOURCE_MACHINE, SOURCE_MACHINE_EXPERIMENTS},
-            write_evidence_graph=False,
-        )
-        print(
-            "machine-promote-experiments: "
-            f"{result.counts.get('machine_experiment_runs', 0)} experiment rows, "
-            f"{result.counts.get('machine_metric_sample', 0)} metric rows -> {result.refresh_id}"
-        )
-
-    @app.command("machine-readiness", help="Build machine-analysis readiness and coverage report")
-    def _machine_readiness(
-        start: str = typer.Option(None, "--start"),
-        end: str = typer.Option(None, "--end"),
-        bios_boundary: str = typer.Option(None, "--bios-boundary"),
-        out: str | None = typer.Option(None, "--out"),
-    ) -> None:
-        target = Path(out or resolve_analysis_path('machine_analysis_readiness.json'))
-        analysis = write_machine_analysis_readiness(
-            target,
-            start=_opt_date(start),
-            end=_opt_date(end),
-            bios_boundary=_opt_date(bios_boundary) or DEFAULT_BIOS_BOUNDARY,
-        )
-        unstable = sum(1 for dimension in analysis.dimensions if dimension.status != "stable")
-        print(f"machine-readiness: {len(analysis.dimensions)} dimensions, {unstable} non-stable -> {target}")
-
-    @app.command("machine-status", help="Summarize current machine-analysis artifact readiness")
-    def _machine_status(
-        as_json: bool = typer.Option(False, "--json/", help="Emit machine status as JSON"),
-    ) -> None:
-        payload = machine_status_payload()
-        if as_json:
-            print(json.dumps(payload, indent=2, sort_keys=True))
-            return
-        support = payload["support"]
-        experiments = payload["experiments"]
-        manifests = payload["experiment_manifests"]
-        claims = payload["claims"]
-        dataset = payload["dataset"]
-        print("machine-status:")
-        print(
-            "  support: "
-            f"{support['assessment_natural_experiment']} natural assessments, "
-            f"{support['executed_controlled_claim_count']} executed controlled claims, "
-            f"{support['assessment_insufficient']} insufficient assessments"
-        )
-        print(
-            "  experiments: "
-            f"{experiments['controlled']}/{experiments['run_count']} controlled, "
-            f"{experiments['observational']} observational, "
-            f"manifest-validation={experiments['by_manifest_validation_status']}"
-        )
-        print(
-            "  experiment manifests: "
-            f"{manifests['source_loadable_count']}/{manifests['manifest_count']} source-loadable, "
-            f"{manifests['controlled_benchmark_valid_count']} controlled-valid, "
-            f"{manifests['ad_hoc_observational_count']} ad-hoc observational, "
-            f"{manifests['controlled_run_invalid_count']} invalid executed"
-        )
-        print(f"  claims: {claims['by_support_level']}")
-        print(
-            "  dataset: "
-            f"features={dataset['feature_status'] or 'missing'} "
-            f"multiplicity={dataset['multiplicity_status'] or 'missing'}"
-        )
-        below = payload.get("below_attribution", {})
-        if isinstance(below, dict):
-            print(
-                "  below attribution: "
-                f"{below.get('bounded_below_attributed_pressure_episode_count', 0)} bounded, "
-                f"{below.get('workload_resource_attributed_pressure_episode_count', 0)} workload, "
-                f"{below.get('residual_unattributed_pressure_episode_count', 0)} residual pressure"
-            )
-        gaps = payload.get("gaps", {})
-        print(f"  gaps: {gaps.get('gap_count', 0)}")
-        for source, count in (gaps.get("by_missing_source") or {}).items():
-            print(f"    - {source}: {count}")
-        preflight = payload.get("benchmark_preflight", {})
-        print(
-            "  benchmark preflight: "
-            f"{preflight.get('ready_run_count', 0)}/{preflight.get('run_count', 0)} ready, "
-            f"{preflight.get('issue_count', 0)} issues"
-        )
-        print(f"  artifacts: {payload['artifacts']['available']}/{payload['artifacts']['expected']} available")
-        if payload["blockers"]:
-            print("  blockers:")
-            for blocker in payload["blockers"]:
-                print(f"    - {blocker}")
-        else:
-            print("  blockers: none")
 
 
 def _register_misc(app: typer.Typer) -> None:
@@ -808,14 +250,11 @@ def _register_misc(app: typer.Typer) -> None:
 
     @app.command("claim-calibration", help="Check evidence-shaped claim artifacts for calibration issues")
     def _claim_calibration(
-        artifact: list[str] = typer.Option(None, "--artifact"),
+        artifact: list[str] = typer.Option(..., "--artifact"),
         out: str | None = typer.Option(None, "--out"),
     ) -> None:
         target = Path(out or resolve_analysis_path("claim_calibration.json"))
-        artifacts = artifact or [
-            resolve_analysis_path("machine_attribution_claims.json"),
-        ]
-        report = write_claim_calibration(target, claim_artifacts=artifacts)
+        report = write_claim_calibration(target, claim_artifacts=artifact)
         print(
             "claim-calibration: "
             f"{report.claim_count} claims, {report.issue_count} issues -> {target}"
@@ -1026,7 +465,7 @@ def _register_misc(app: typer.Typer) -> None:
         )
         raise typer.Exit(code=code)
 
-    @app.command("materialize-machine", help="Materialize machine-analysis products")
+    @app.command("materialize-machine", help="Repair machine telemetry facts")
     def _materialize_machine(
         dry_run: bool = typer.Option(False, "--dry-run/", help="Show execution plan without running"),
         explain_materialization: bool = typer.Option(
@@ -1034,7 +473,7 @@ def _register_misc(app: typer.Typer) -> None:
             "--explain-materialization/",
             help="Explain incremental materialization decisions during dry-run",
         ),
-        incremental: bool = typer.Option(True, "--incremental/--full", help="Run only missing/expired machine-analysis steps"),
+        incremental: bool = typer.Option(True, "--incremental/--full", help="Reuse verified telemetry partitions or reload the requested window"),
         up_to: str | None = typer.Option(None, "--up-to", help="Stop after this step completes"),
         start: str = typer.Option(None, "--start", help="Window start (ISO date)"),
         end: str = typer.Option(None, "--end", help="Window end (ISO date)"),
@@ -1203,9 +642,7 @@ def _run_dag(
 
 
 def _materialization_policies_for_dag(dag, selected: tuple[str, ...]):
-    if dag.name == "machine-analysis-materialization":
-        return machine_materialization_policies(selected)
-    if dag.name in {"analysis-materialization", "current-state-materialization"}:
+    if dag.name in {"analysis-materialization", "current-state-materialization", "machine-analysis-materialization"}:
         return analysis_materialization_policies(selected)
     return {}
 

@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .core.dag import DAG, Step
-from lynchpin.core.io import resolve_analysis_path, save_json
+from lynchpin.core.io import resolve_analysis_path
+from lynchpin.substrate.source_status import MACHINE_SOURCE_IDS
 from .ecosystem.current_state import run_current_state_analysis
 from .active.git_facts import run_active_git_facts
 from .active.snapshot import run_active_project_snapshot
@@ -24,17 +25,7 @@ from .active.substrate_promote import (
     SOURCE_COMMITS,
     SOURCE_EVIDENCE_GRAPH,
     SOURCE_FILE_CHANGES,
-    SOURCE_MACHINE,
-    SOURCE_MACHINE_EXPERIMENTS,
-    SOURCE_MACHINE_GPU,
-    SOURCE_MACHINE_NETWORK,
-    SOURCE_MACHINE_CGROUP_MEMORY,
-    SOURCE_MACHINE_KILL_EVENT,
-    SOURCE_MACHINE_PROCESS_IO_DELTA,
-    SOURCE_MACHINE_PROCESS_MEMORY,
-    SOURCE_MACHINE_SERVICE_STATE,
     SOURCE_SYMBOLS,
-    SOURCE_WORK_OBSERVATIONS,
     run_substrate_promote,
 )
 from .change.work_packages import run_active_work_packages
@@ -47,51 +38,12 @@ from .frontier.ci_health import run_active_ci_health
 from .frontier.github_frontier import run_active_github_frontier
 from .interpretation.velocity_windows import run_project_velocity_windows
 from .keylog import write_keylog_analysis
-from .machine.attribution import write_below_attribution_analysis
-from .machine.attribution_candidates import write_machine_attribution_candidates
-from .machine.attribution_claims import write_machine_attribution_claims
-from .machine.assumption_checks import write_machine_assumption_checks
-from .machine.baselines import write_machine_observational_baselines
-from .machine.below_export_handoff import write_below_export_handoff
-from .machine.benchmark_manifest_bundle import write_machine_benchmark_manifest_bundle
-from .machine.benchmark_execution_handoff import write_machine_benchmark_execution_handoff
-from .machine.benchmark_plans import write_machine_benchmark_plans
-from .machine.benchmark_preflight import write_machine_benchmark_preflight
-from .machine.calibration import write_machine_calibration
-from .machine.below import write_below_analysis
-from .machine.command_performance import write_command_performance_analysis
-from .machine.comparisons import write_machine_comparisons
-from .machine.context import write_machine_context_analysis
-from .machine.dataset_diagnostics import write_machine_dataset_diagnostics
-from .machine.derivation_inventory import write_machine_derivation_inventory
-from .machine.devshell import write_devshell_performance_analysis
-from .machine.episodes import write_machine_episode_analysis
-from .machine.experiment_manifest_diagnostics import write_machine_experiment_manifest_diagnostics
-from .machine.pressure_incidents import write_machine_pressure_incidents
-from .machine.stall_attribution import write_stall_attribution
-from .machine.experiments import write_machine_experiment_claims
-from .machine.feature_frames import write_machine_feature_frames
-from .machine.gap_summary import write_gap_summary_analysis
-from .machine.instrumentation_gaps import write_machine_instrumentation_gaps
-from .machine.matched_designs import write_machine_matched_designs
-from .machine.measurement_system import write_machine_measurement_system
-from .machine.mechanisms import write_machine_mechanisms
-from .machine.mining import write_machine_mining
-from .machine.negative_controls import write_machine_negative_controls
-from .machine.observational import write_observational_command_deltas
-from .machine.readiness import write_machine_analysis_readiness
-from .machine.states import write_machine_work_state_analysis
-from .machine.support_assessment import write_machine_support_assessment
-from .machine.telemetry import write_machine_telemetry_analysis
-from .machine.validation_design import write_machine_validation_design
-from .machine.work_observations import write_work_observation_analysis
 from .anomaly_crossref import write_report as write_anomaly_crossref_report
 from .life_phase import write_report as write_life_phase_report
 from .productivity_predictors import write_report as write_productivity_predictors_report
 from .substance_health import write_report as write_substance_health_report
 from .burnout_warning import write_report as write_burnout_warning_report
 from .quota_advisory import write_quota_advisory
-from .workflow_mechanics import write_workflow_mechanics_report
 from .operator_daily import (
     build_operator_daily,
     carry_failed_sources,
@@ -227,113 +179,7 @@ CURRENT_STATE_SUBSTRATE_SOURCES = (
     SOURCE_FILE_CHANGES,
     SOURCE_SYMBOLS,
     SOURCE_EVIDENCE_GRAPH,
-    SOURCE_WORK_OBSERVATIONS,
 )
-
-MACHINE_ANALYSIS_SUBSTRATE_SOURCES = (
-    SOURCE_WORK_OBSERVATIONS,
-    SOURCE_MACHINE,
-    SOURCE_MACHINE_GPU,
-    SOURCE_MACHINE_NETWORK,
-    SOURCE_MACHINE_PROCESS_IO_DELTA,
-    SOURCE_MACHINE_PROCESS_MEMORY,
-    SOURCE_MACHINE_CGROUP_MEMORY,
-    SOURCE_MACHINE_KILL_EVENT,
-    SOURCE_MACHINE_SERVICE_STATE,
-    SOURCE_MACHINE_EXPERIMENTS,
-)
-
-
-def _add_machine_analysis_steps(
-    dag: DAG,
-    *,
-    start: date | None = None,
-    end: date | None = None,
-    substrate_step: str | None = "substrate_promote",
-) -> list[str]:
-    substrate_deps = [substrate_step] if substrate_step is not None else []
-    command_start, command_end = _rolling_window(start=start, end=end, days=90)
-    dag.add(_step(dag, 'machine_telemetry_analysis', 'write_machine_telemetry_analysis', args=(_out('machine_telemetry_analysis.json'),), kwargs={'start': start, 'end': end}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'machine_episode_analysis', 'write_machine_episode_analysis', args=(_out('machine_episode_analysis.json'),), kwargs={'start': start, 'end': end}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'machine_pressure_incidents', 'write_machine_pressure_incidents', args=(_out('machine_pressure_incidents.json'),), kwargs={'start': start, 'end': end}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'machine_stall_attribution', 'write_stall_attribution', args=(_out('machine_stall_attribution.json'),), kwargs={'start': start, 'end': end}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'machine_below_analysis', 'write_below_analysis', args=(_out('machine_below_analysis.json'),), kwargs={}, depends_on=[]))
-    dag.add(_step(dag, 'machine_below_attribution', 'write_below_attribution_analysis', args=(_out('machine_below_attribution.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_episode_analysis', 'machine_below_analysis', 'machine_work_observations']))
-    dag.add(_step(dag, 'machine_below_export_handoff', 'write_below_export_handoff', args=(_out('machine_below_export_handoff.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_below_attribution']))
-    dag.add(_step(dag, 'machine_context_windows', 'write_machine_context_analysis', args=(_out('machine_context_windows.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_episode_analysis']))
-    dag.add(_step(dag, 'machine_work_observations', 'write_work_observation_analysis', args=(_out('machine_work_observations.json'),), kwargs={'start': start, 'end': end}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'workflow_mechanics', 'write_workflow_mechanics_report', args=(_out('workflow_mechanics.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_work_observations']))
-    dag.add(_step(dag, 'keylog_analysis', 'write_keylog_analysis', args=(_out('keylog_analysis.json'),), kwargs={'start': command_start, 'end': command_end}, depends_on=[]))
-    dag.add(_step(dag, 'machine_analysis_feature_frames', 'write_machine_feature_frames', args=(_out('machine_analysis_feature_frames.json'),), kwargs={'start': start, 'end': end}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'machine_mining', 'write_machine_mining', args=(_out('machine_mining.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_analysis_feature_frames']))
-    dag.add(_step(dag, 'machine_dataset_diagnostics', 'write_machine_dataset_diagnostics', args=(_out('machine_dataset_diagnostics.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_analysis_feature_frames', 'machine_mining']))
-    dag.add(_step(dag, 'machine_validation_design', 'write_machine_validation_design', args=(_out('machine_validation_design.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_analysis_feature_frames']))
-    dag.add(_step(dag, 'machine_matched_designs', 'write_machine_matched_designs', args=(_out('machine_matched_designs.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_analysis_feature_frames', 'machine_validation_design']))
-    dag.add(_step(dag, 'machine_negative_controls', 'write_machine_negative_controls', args=(_out('machine_negative_controls.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_matched_designs']))
-    dag.add(_step(dag, 'machine_comparisons', 'write_machine_comparisons', args=(_out('machine_comparisons.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_mining', 'machine_dataset_diagnostics', 'machine_validation_design', 'machine_matched_designs', 'machine_negative_controls']))
-    dag.add(_step(dag, 'machine_work_state_windows', 'write_machine_work_state_analysis', args=(_out('machine_work_state_windows.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_context_windows']))
-    dag.add(_step(dag, 'command_performance_windows', 'write_command_performance_analysis', args=(_out('command_performance_windows.json'),), kwargs={'start': command_start, 'end': command_end}, depends_on=['machine_work_state_windows']))
-    dag.add(_step(dag, 'machine_observational_deltas', 'write_observational_command_deltas', args=(_out('machine_observational_deltas.json'),), kwargs={'start': start, 'end': end}, depends_on=['command_performance_windows']))
-    dag.add(_step(dag, 'machine_attribution_candidates', 'write_machine_attribution_candidates', args=(_out('machine_attribution_candidates.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_observational_deltas', 'machine_work_observations', 'machine_comparisons', 'machine_matched_designs']))
-    dag.add(_step(dag, 'machine_derivation_inventory', 'write_machine_derivation_inventory', args=(_out('machine_derivation_inventory.json'),), kwargs={'start': start, 'end': end}, depends_on=[]))
-    dag.add(_step(dag, 'machine_benchmark_plans', 'write_machine_benchmark_plans', args=(_out('machine_benchmark_plans.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_attribution_candidates', 'machine_derivation_inventory']))
-    dag.add(_step(dag, 'machine_benchmark_manifest_bundle', 'write_machine_benchmark_manifest_bundle', args=(_out('machine_benchmark_manifest_bundle.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_benchmark_plans']))
-    dag.add(_step(dag, 'machine_benchmark_preflight', 'write_machine_benchmark_preflight', args=(_out('machine_benchmark_preflight.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_benchmark_manifest_bundle']))
-    dag.add(_step(dag, 'machine_support_assessment', 'write_machine_support_assessment', args=(_out('machine_support_assessment.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_benchmark_preflight', 'machine_experiment_claims']))
-    dag.add(_step(dag, 'machine_benchmark_execution_handoff', 'write_machine_benchmark_execution_handoff', args=(_out('machine_benchmark_execution_handoff.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_benchmark_manifest_bundle', 'machine_benchmark_preflight', 'machine_support_assessment']))
-    dag.add(_step(dag, 'machine_mechanism_hypotheses', 'write_machine_mechanisms', args=(_out('machine_mechanism_hypotheses.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_support_assessment']))
-    dag.add(_step(dag, 'machine_instrumentation_gaps', 'write_machine_instrumentation_gaps', args=(_out('machine_instrumentation_gaps.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_support_assessment']))
-    dag.add(_step(dag, 'machine_calibration_fixtures', 'write_machine_calibration', args=(_out('machine_calibration_fixtures.json'),), kwargs={'start': start, 'end': end}, depends_on=[]))
-    dag.add(_step(dag, 'machine_measurement_system', 'write_machine_measurement_system', args=(_out('machine_measurement_system.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_analysis_feature_frames', 'machine_experiment_claims', 'machine_work_observations']))
-    dag.add(_step(dag, 'machine_attribution_claims', 'write_machine_attribution_claims', args=(_out('machine_attribution_claims.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_support_assessment', 'machine_experiment_claims']))
-    dag.add(_step(dag, 'machine_assumption_checks', 'write_machine_assumption_checks', args=(_out('machine_assumption_checks.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_attribution_claims']))
-    dag.add(_step(dag, 'devshell_performance', 'write_devshell_performance_analysis', args=(_out('devshell_performance.json'),), kwargs={'start': command_start, 'end': command_end}, depends_on=['command_performance_windows']))
-    dag.add(_step(dag, 'machine_observational_baselines', 'write_machine_observational_baselines', args=(_out('machine_observational_baselines.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_telemetry_analysis', 'machine_context_windows', 'machine_work_state_windows']))
-    dag.add(_step(dag, 'machine_experiment_claims', 'write_machine_experiment_claims', args=(_out('machine_experiment_claims.json'),), kwargs={'start': start, 'end': end}, depends_on=[*substrate_deps, 'machine_episode_analysis']))
-    dag.add(_step(dag, 'machine_experiment_manifest_diagnostics', 'write_machine_experiment_manifest_diagnostics', args=(_out('machine_experiment_manifest_diagnostics.json'),), kwargs={'start': start, 'end': end}, depends_on=[]))
-    dag.add(_step(dag, 'machine_gap_summary', 'write_gap_summary_analysis', args=(_out('machine_gap_summary.json'),), kwargs={}, depends_on=substrate_deps))
-    dag.add(_step(dag, 'machine_analysis_readiness', 'write_machine_analysis_readiness', args=(_out('machine_analysis_readiness.json'),), kwargs={'start': start, 'end': end}, depends_on=['machine_telemetry_analysis', 'machine_below_attribution', 'machine_below_export_handoff', 'machine_work_state_windows', 'command_performance_windows', 'machine_observational_deltas', 'machine_attribution_candidates', 'machine_derivation_inventory', 'machine_benchmark_plans', 'machine_benchmark_manifest_bundle', 'machine_benchmark_preflight', 'machine_experiment_manifest_diagnostics', 'machine_support_assessment', 'machine_benchmark_execution_handoff', 'machine_mechanism_hypotheses', 'machine_instrumentation_gaps', 'machine_calibration_fixtures', 'machine_measurement_system', 'machine_attribution_claims', 'machine_assumption_checks', 'devshell_performance', 'machine_observational_baselines', 'machine_experiment_claims', 'machine_gap_summary', 'machine_work_observations', 'workflow_mechanics', 'keylog_analysis', 'machine_analysis_feature_frames', 'machine_mining', 'machine_dataset_diagnostics', 'machine_validation_design', 'machine_matched_designs', 'machine_negative_controls', 'machine_comparisons']))
-    return [
-        "machine_telemetry_analysis",
-        "machine_episode_analysis",
-        "machine_below_analysis",
-        "machine_below_attribution",
-        "machine_below_export_handoff",
-        "machine_context_windows",
-        "machine_work_observations",
-        "workflow_mechanics",
-        "keylog_analysis",
-        "machine_analysis_feature_frames",
-        "machine_mining",
-        "machine_dataset_diagnostics",
-        "machine_validation_design",
-        "machine_matched_designs",
-        "machine_negative_controls",
-        "machine_comparisons",
-        "machine_work_state_windows",
-        "command_performance_windows",
-        "machine_observational_deltas",
-        "machine_attribution_candidates",
-        "machine_derivation_inventory",
-        "machine_benchmark_plans",
-        "machine_benchmark_manifest_bundle",
-        "machine_benchmark_preflight",
-        "machine_support_assessment",
-        "machine_benchmark_execution_handoff",
-        "machine_mechanism_hypotheses",
-        "machine_instrumentation_gaps",
-        "machine_calibration_fixtures",
-        "machine_measurement_system",
-        "machine_attribution_claims",
-        "machine_assumption_checks",
-        "devshell_performance",
-        "machine_observational_baselines",
-        "machine_experiment_claims",
-        "machine_experiment_manifest_diagnostics",
-        "machine_gap_summary",
-        "machine_analysis_readiness",
-    ]
-
 
 def personal_reports_dag(*, start: date | None = None, end: date | None = None) -> DAG:
     """Build the personal cross-source report DAG over a rolling 90-day window.
@@ -390,13 +236,7 @@ def current_state_dag(
     dag.add(_step(dag, 'active_symbol_changes', 'run_active_symbol_diffs', args=(_out('active_symbol_changes.json'),), kwargs={'start': start, 'end': end, 'projects': projects, 'symbol_index_file': _out('active_symbol_index.json'), 'commit_facts_file': _out('active_commit_facts.json'), 'snapshot_file': _out('active_project_snapshot.json')}, depends_on=['active_symbol_index', 'active_git_facts', 'active_project_snapshot']))
     dag.add(_step(dag, 'active_ci_health', 'run_active_ci_health', args=(_out('active_ci_health.json'),), kwargs={'start': start, 'end': end, 'projects': projects, 'snapshot_file': _out('active_project_snapshot.json'), 'include_runs': include_github_frontier}, depends_on=['active_project_snapshot']))
     dag.add(_step(dag, 'current_state_substrate_promote', 'run_substrate_promote', args=(), kwargs={'commit_facts_file': _out('active_commit_facts.json'), 'file_changes_file': _out('active_file_change_facts.json'), 'symbol_changes_file': _out('active_symbol_changes.json'), 'refresh_id': _current_state_refresh_id(start=start, end=end, projects=projects), 'window_start': start, 'window_end': end, 'sources': CURRENT_STATE_SUBSTRATE_SOURCES, 'write_evidence_graph': True}, depends_on=['active_git_facts', 'active_symbol_changes']))
-    dag.add(_step(dag, 'machine_analysis_substrate_promote', 'run_substrate_promote', args=(), kwargs={'commit_facts_file': _out('active_commit_facts.json'), 'file_changes_file': _out('active_file_change_facts.json'), 'symbol_changes_file': _out('active_symbol_changes.json'), 'refresh_id': _machine_analysis_refresh_id(start=start, end=end), 'window_start': start, 'window_end': end, 'sources': MACHINE_ANALYSIS_SUBSTRATE_SOURCES, 'write_evidence_graph': False}, depends_on=[]))
-    machine_steps = _add_machine_analysis_steps(
-        dag,
-        start=start,
-        end=end,
-        substrate_step="machine_analysis_substrate_promote",
-    )
+    dag.add(_step(dag, 'keylog_analysis', 'write_keylog_analysis', args=(_out('keylog_analysis.json'),), kwargs={'start': start, 'end': end}, depends_on=[]))
     dag.add(_step(dag, 'current_state_operator_day', '_promote_operator_day', args=(), kwargs={'start': start, 'end': end}, depends_on=[]))
     current_state_deps = [
         "active_project_snapshot",
@@ -410,7 +250,7 @@ def current_state_dag(
         "active_symbol_index",
         "active_symbol_changes",
         "active_ci_health",
-        *machine_steps,
+        "keylog_analysis",
         "current_state_operator_day",
     ]
     if include_github_frontier:
@@ -428,7 +268,7 @@ def machine_analysis_dag(
     full_repromote: bool = False,
     machine_recovery_paths: tuple[str, ...] = (),
 ) -> DAG:
-    """Build the source-selected machine-analysis materialization DAG.
+    """Repair only the selected machine telemetry partitions.
 
     ``full_repromote`` bypasses the incremental watermark in
     ``substrate_promote_machine`` and re-transfers the whole window for every
@@ -437,13 +277,7 @@ def machine_analysis_dag(
     """
     dag = DAG("machine-analysis-materialization")
     machine_start, machine_end = _rolling_window(start=start, end=end, days=90)
-    dag.add(_step(dag, 'machine_analysis_substrate_promote', 'run_substrate_promote', args=(), kwargs={'commit_facts_file': _out('active_commit_facts.json'), 'file_changes_file': _out('active_file_change_facts.json'), 'symbol_changes_file': _out('active_symbol_changes.json'), 'refresh_id': _machine_analysis_refresh_id(start=start, end=end), 'window_start': machine_start, 'window_end': machine_end, 'sources': MACHINE_ANALYSIS_SUBSTRATE_SOURCES, 'write_evidence_graph': False, 'full_repromote': full_repromote, 'machine_recovery_paths': machine_recovery_paths}, depends_on=[]))
-    _add_machine_analysis_steps(
-        dag,
-        start=start,
-        end=end,
-        substrate_step="machine_analysis_substrate_promote",
-    )
+    dag.add(_step(dag, 'machine_analysis_substrate_promote', 'run_substrate_promote', args=(), kwargs={'commit_facts_file': _out('active_commit_facts.json'), 'file_changes_file': _out('active_file_change_facts.json'), 'symbol_changes_file': _out('active_symbol_changes.json'), 'refresh_id': _machine_analysis_refresh_id(start=start, end=end), 'window_start': machine_start, 'window_end': machine_end, 'sources': tuple(sorted(MACHINE_SOURCE_IDS)), 'write_evidence_graph': False, 'full_repromote': full_repromote, 'machine_recovery_paths': machine_recovery_paths}, depends_on=[]))
     return dag
 
 

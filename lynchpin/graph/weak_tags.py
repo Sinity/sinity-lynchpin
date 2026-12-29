@@ -298,7 +298,7 @@ def _annotations_for_node(node: EvidenceNode) -> tuple[WeakTagAnnotation, ...]:
         }))
     elif node.kind == "machine_pressure_incident":
         # sinnix-kx4: sustained memory/io PSI-spike windows enriched with
-        # reclaim/kill telemetry (see analysis.machine.pressure_incidents).
+        # reclaim/kill telemetry.
         # Reuses the existing blocker_signal/risk_signal vocabulary rather
         # than inventing a machine-specific label, so a kill-bearing incident
         # gets the same high_value cluster-score bonus and moment title

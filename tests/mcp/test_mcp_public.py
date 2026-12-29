@@ -474,39 +474,13 @@ def test_personal_health_requires_dates_by_default_and_rejects_dates_for_substra
 def test_invalid_actions_return_structured_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     setup_substrate(tmp_path, monkeypatch)
 
-    from lynchpin.mcp.tools.public import lynchpin_machine
+    from lynchpin.mcp.tools.public import lynchpin_personal
 
-    result = lynchpin_machine(action="not-real")
+    result = lynchpin_personal(action="not-real")
 
     assert result["ok"] is False
     assert result["error_code"] == "invalid_action"
-    assert "status" in result["choices"]
-
-
-def test_public_owner_failures_are_not_success_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
-    from lynchpin.mcp.tools import owner_access
-    from lynchpin.mcp.tools.public import lynchpin_machine
-
-    monkeypatch.setattr(
-        owner_access, "agentctl_job",
-        lambda **_kwargs: {"error": "LookupError", "message": "missing", "source": "agentctl"},
-    )
-    assert lynchpin_machine(action="job", job_id="123")["ok"] is False
-    assert lynchpin_machine(action="job")["error_code"] == "missing_argument"
-
-
-def test_public_agentctl_job_detail_preserves_owner_payload(monkeypatch: pytest.MonkeyPatch) -> None:
-    from lynchpin.mcp.tools import owner_access
-    from lynchpin.mcp.tools.public import lynchpin_machine
-
-    monkeypatch.setattr(
-        owner_access, "agentctl_job",
-        lambda *, job_id: {"job_id": job_id, "result": {"phase": "passed"}, "source": "agentctl"},
-    )
-    result = lynchpin_machine(action="job", job_id="123")
-    assert result["ok"] is True
-    assert result["data"]["job_id"] == "123"
-    assert result["meta"]["route"] == "lynchpin.mcp.tools.owner_access.agentctl_job"
+    assert "health" in result["choices"]
 
 
 def test_lynchpin_status_readiness_forwards_window_to_analysis_owner(
@@ -582,35 +556,6 @@ def test_lynchpin_status_snapshot_returns_compact_orientation(
         "sinex",
         "sinity-lynchpin",
     }
-
-
-def test_lynchpin_machine_pressure_rejects_unsupported_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = []
-
-    def fake_pressure_report(*, start=None, end=None, host=None) -> dict[str, object]:
-        calls.append({"start": start, "end": end, "host": host})
-        return {"summary": {"status": "ok"}}
-
-    monkeypatch.setattr(
-        "lynchpin.mcp.tools.machine_status.machine_pressure_report",
-        fake_pressure_report,
-    )
-
-    from lynchpin.mcp.tools.public import lynchpin_machine
-
-    result = lynchpin_machine(
-        action="pressure",
-        start="2026-07-01",
-        end="2026-07-02",
-        host="sinnix-prime",
-        limit=5,
-    )
-
-    assert result["ok"] is False
-    assert result["error_code"] == "invalid_argument"
-    assert calls == []
 
 
 @pytest.mark.parametrize(

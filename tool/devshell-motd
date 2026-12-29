@@ -67,48 +67,10 @@ age() {
   fi
 }
 
-readiness_statuses() {
-  local path="$1"
-  if [[ ! -f "$path" ]]; then
-    printf 'missing'
-    return
-  fi
-  awk -F'"' '
-    /"status":/ { counts[$4]++ }
-    END {
-      if (!length(counts)) {
-        printf "empty"
-        exit
-      }
-      order[1] = "stable"
-      order[2] = "limited"
-      order[3] = "missing"
-      order[4] = "degraded"
-      order[5] = "empty"
-      sep = ""
-      for (idx = 1; idx <= 5; idx++) {
-        status = order[idx]
-        if (counts[status]) {
-          printf "%s%s×%d", sep, status, counts[status]
-          sep = ", "
-          delete counts[status]
-        }
-      }
-      for (status in counts) {
-        if (counts[status]) {
-          printf "%s%s×%d", sep, status, counts[status]
-          sep = ", "
-        }
-      }
-    }
-  ' "$path"
-}
-
 local_root="${LYNCHPIN_LOCAL_ROOT:-$repo_root/.lynchpin}"
 substrate="${local_root}/duck/substrate.duckdb"
 analysis_root="${LYNCHPIN_ANALYSIS_OUTPUT_DIR:-${local_root}/generated/analysis}"
 status_json="${analysis_root}/analysis_status.json"
-readiness_json="${analysis_root}/machine_analysis_readiness.json"
 context_md="${analysis_root}/current_state_context_pack.md"
 aw_db="${LYNCHPIN_ACTIVITYWATCH_DB:-$HOME/.local/share/activitywatch/aw-server-rust/sqlite.db}"
 atuin_db="${LYNCHPIN_ATUIN_DB:-$HOME/.local/share/atuin/history.db}"
@@ -123,8 +85,7 @@ printf 'substrate   | %s | %s\n' "$substrate" "$(size_mb "$substrate")"
 printf 'sources     | %s | %s\n' \
   "$(mark_path aw "$aw_db")" \
   "$(mark_path atuin "$atuin_db")"
-printf 'analysis    | status:%s | machine:%s | context:%s\n' \
+printf 'analysis    | status:%s | context:%s\n' \
   "$(age "$status_json")" \
-  "$(readiness_statuses "$readiness_json")" \
   "$(age "$context_md")"
-printf 'commands    | just check | just analysis-dry-run | lynchpin-current-state --start YYYY-MM-DD --end YYYY-MM-DD\n'
+printf 'commands    | just check | just tool-inventory | lynchpin-current-state --start YYYY-MM-DD --end YYYY-MM-DD\n'

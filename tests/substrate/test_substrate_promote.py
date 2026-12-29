@@ -59,12 +59,12 @@ def test_incomplete_source_keeps_native_promotion_degraded(tmp_path, monkeypatch
     _reload_config(monkeypatch)
 
     def incomplete(conn, **kwargs):
-        record_source_status(conn, refresh_id=kwargs["refresh_id"], source="work_observations", status=source_status, reason="fixture missing coverage", row_count=0)
+        record_source_status(conn, refresh_id=kwargs["refresh_id"], source="spotify_daily", status=source_status, reason="fixture missing coverage", row_count=0)
 
-    monkeypatch.setattr(substrate_promote, "promote_work_sources", incomplete)
+    monkeypatch.setattr(substrate_promote, "promote_personal_sources", incomplete)
     result = substrate_promote.run_substrate_promote(
         commit_facts_file="unused", file_changes_file="unused", symbol_changes_file="unused",
-        sources={"work_observations"}, write_evidence_graph=False, refresh_id="fixture:incomplete",
+        sources={"spotify_daily"}, write_evidence_graph=False, refresh_id="fixture:incomplete",
     )
     assert result.status == "degraded"
     assert "fixture missing coverage" in result.reason
@@ -102,53 +102,6 @@ def test_machine_sqlite_window_filter_uses_half_open_text_range() -> None:
     assert sql == "WHERE observed_at >= ? AND observed_at < ?"
     assert "CAST" not in sql
     assert params == ["2026-05-01", "2026-05-04"]
-
-
-def test_machine_experiment_promotion_enriches_manifest_validation(tmp_path: Path) -> None:
-    from lynchpin.analysis.active.substrate_promote_machine import (
-        _validated_experiment_runs,
-    )
-    from lynchpin.sources.machine_experiments import experiment_runs
-
-    run_dir = tmp_path / "run-1"
-    run_dir.mkdir()
-    (run_dir / "manifest.json").write_text(json.dumps({
-        "run_id": "run-1",
-        "run_group_id": "grp1",
-        "host": "sinnix-prime",
-        "workload": "sinex.xtask",
-        "command": ["xtask", "test"],
-        "started_at": "2026-05-12T12:00:00+00:00",
-        "ended_at": "2026-05-12T12:01:00+00:00",
-        "monotonic_started_ns": 1,
-        "monotonic_ended_ns": 60_000_000_000,
-        "exit_status": 0,
-        "execution_outcome": {"status": "success"},
-        "measurement_context": {"host_boot_id": "boot1"},
-        "planned_treatment": {"selected_run": {"run_id": "run-1"}},
-        "nix_internal_json_path": "/tmp/run-1/nix-internal-json.ndjson",
-        "git": {
-            "root": "/realm/project/sinex",
-            "head": "abc123",
-            "branch": "master",
-            "dirty": False,
-        },
-        "pre_state": {},
-        "post_state": {},
-    }))
-
-    source_rows = list(experiment_runs(root=tmp_path))
-    validated = _validated_experiment_runs(source_rows)
-
-    assert source_rows[0].validation_status == "unvalidated"
-    assert validated[0].validation_status == "invalid"
-    assert validated[0].manifest_validation["valid"] is False
-    assert "missing internal-json path" not in validated[0].validation_warnings
-    assert "measurement_context.system_generation missing" in validated[0].validation_issues
-    assert (
-        "planned_treatment not controlled-ready: missing fixed derivation set"
-        in validated[0].validation_warnings
-    )
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -1278,116 +1231,6 @@ def test_substrate_promote_rejects_unknown_source_selection(
         assert "unknown substrate promote source(s): machine_gpu" in str(exc)
     else:
         raise AssertionError("expected unknown source selection to fail")
-
-
-def test_work_source_promotion_streams_source_iterables(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Work promotion must not materialize high-volume source rows as lists."""
-    from lynchpin.analysis.active import substrate_promote_work as work_promote
-    from lynchpin.substrate.source_status import (
-        SOURCE_WORK_OBSERVATIONS,
-        SourceSelection,
-    )
-
-    class Conn:
-        def __init__(self) -> None:
-            self.deletes = 0
-
-        def execute(self, sql: str, params: list[object]) -> None:
-            if sql == "DELETE FROM substrate_meta WHERE key = ?":
-                assert params == ["work_observations:input_binding:rid"]
-                return
-            assert sql == "DELETE FROM work_observation WHERE refresh_id = ?"
-            assert params == ["rid"]
-            self.deletes += 1
-
-    def source_rows(label: str):
-        yield label
-
-    seen: dict[str, str] = {}
-
-    def consume(name: str, rows: object, **_kwargs: object) -> int:
-        assert not isinstance(rows, list), f"{name} rows were eagerly listed"
-        seen[name] = next(iter(rows))  # type: ignore[arg-type]
-        return 1
-
-    (tmp_path / "xtask.db").write_text("", encoding="utf-8")
-    monkeypatch.setattr(
-        "lynchpin.sources.xtask_history.xtask_history_path",
-        lambda *a, **k: tmp_path / "xtask.db",
-    )
-    monkeypatch.setattr("lynchpin.analysis.core.work_input_binding.current_work_input_binding", lambda: None)
-
-    class AgentctlSnapshot:
-        observations = ()
-
-    monkeypatch.setattr(
-        "lynchpin.sources.agentctl.read_observation_snapshot",
-        lambda: AgentctlSnapshot(),
-    )
-    monkeypatch.setattr(
-        "lynchpin.sources.xtask_history.iter_all_invocations",
-        lambda **kwargs: source_rows("xtask"),
-    )
-    monkeypatch.setattr(
-        "lynchpin.sources.xtask_history.iter_all_stage_timings",
-        lambda **kwargs: source_rows("stage"),
-    )
-    monkeypatch.setattr(
-        "lynchpin.sources.xtask_history.iter_all_test_results",
-        lambda **kwargs: source_rows("test"),
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.work_observations.promote_work_observations",
-        lambda conn, refresh_id, rows, delete_existing=True: consume("xtask", rows),
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.work_observations.promote_agentctl_observations",
-        lambda conn, refresh_id, rows, delete_existing=True: 0,
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.work_observations.promote_agentctl_receipt_refs",
-        lambda conn, refresh_id, rows: 0,
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.work_observations.promote_work_observation_stages",
-        lambda conn, refresh_id, rows: consume("stage", rows),
-    )
-    monkeypatch.setattr(
-        "lynchpin.substrate.work_observations.promote_work_observation_test_results",
-        lambda conn, refresh_id, rows: consume("test", rows),
-    )
-    statuses = []
-    monkeypatch.setattr(
-        work_promote,
-        "record_source_status",
-        lambda *args, **kwargs: statuses.append(kwargs),
-    )
-
-    counts: dict[str, int] = {}
-    conn = Conn()
-    work_promote.promote_work_sources(
-        conn,
-        refresh_id="rid",
-        window_start=date(2026, 5, 1),
-        window_end=date(2026, 5, 2),
-        counts=counts,
-        selection=SourceSelection.from_collection({SOURCE_WORK_OBSERVATIONS}),
-    )
-
-    assert conn.deletes == 1
-    assert seen == {
-        "xtask": "xtask",
-        "stage": "stage",
-        "test": "test",
-    }
-    assert counts["work_observations"] == 1
-    assert counts["work_observation_test_results"] == 1
-    # The fixture has no owner input binding; observed rows remain useful.
-    assert statuses[0]["status"] == "degraded"
-    assert "binding changed or unavailable" in statuses[0]["reason"]
-    assert statuses[0]["row_count"] == 3
 
 
 def test_path_roots_dict_keys_extracted(

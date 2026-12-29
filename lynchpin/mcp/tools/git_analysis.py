@@ -113,4 +113,4 @@ def repo_recent_commits(
     }
 
 
-__all__ = ["repo_names", "repo_language_stats", "repo_file_list", "repo_recent_commits"]
+__all__ = ["repo_names", "repo_file_list", "repo_recent_commits"]

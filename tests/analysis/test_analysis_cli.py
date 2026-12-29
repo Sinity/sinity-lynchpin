@@ -1,6 +1,6 @@
 import json
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date
 from types import SimpleNamespace
 
 from click import unstyle
@@ -77,6 +77,10 @@ def test_run_dag_does_not_duplicate_materialization_suffix(capsys, monkeypatch, 
 def test_run_dag_can_explain_materialization_dry_run(capsys, monkeypatch, tmp_path):
     dag = DAG("machine-analysis-materialization", handlers=_TestHandlers())
     dag.add(Step('machine_analysis_substrate_promote', 'test:noop'))
+    monkeypatch.setattr(
+        "lynchpin.analysis.core.materialization_intelligence._substrate_source_status",
+        lambda source, **kwargs: {"source": source, "state": "missing"},
+    )
     config = type("Config", (), {"analysis_output_dir": tmp_path / "analysis"})()
     monkeypatch.setattr("lynchpin.core.io.get_config", lambda: config)
     monkeypatch.setattr("lynchpin.analysis.cli.resolve_analysis_path", lambda name: str(config.analysis_output_dir / name))
@@ -156,36 +160,6 @@ def test_run_dag_explanation_names_default_artifact(capsys, monkeypatch, tmp_pat
     assert "default artifact mapping" not in out
 
 
-def test_run_dag_incremental_skips_current_steps(capsys, monkeypatch, tmp_path):
-    ran: list[str] = []
-    dag = DAG("machine-analysis-materialization", handlers=_TestHandlers())
-    dag.add(Step('machine_telemetry_analysis', 'test:noop'))
-    artifact = tmp_path / "analysis" / "machine_telemetry_analysis.json"
-    artifact.parent.mkdir()
-    artifact.write_text("{}", encoding="utf-8")
-    config = type("Config", (), {"analysis_output_dir": tmp_path / "analysis", "local_root": tmp_path / "local"})()
-    monkeypatch.setattr("lynchpin.core.io.get_config", lambda: config)
-    monkeypatch.setattr("lynchpin.core.freshness.get_config", lambda: config)
-    monkeypatch.setattr("lynchpin.analysis.cli.resolve_analysis_path", lambda name: str(config.analysis_output_dir / name))
-    monkeypatch.setattr(
-        "lynchpin.analysis.core.materialization_intelligence.resolve_analysis_path",
-        lambda name: str(config.analysis_output_dir / name),
-    )
-
-    code = _run_dag(dag, dry_run=False, up_to=None, incremental=True)
-
-    assert code == 0
-    assert ran == []
-    assert "Materialization plan:" in capsys.readouterr().err
-    report = json.loads((config.analysis_output_dir / "machine_analysis_materialization_report.json").read_text())
-    assert report["materialization_plan"][0]["step"] == "machine_telemetry_analysis"
-    assert report["steps"][0]["status"] == "skipped"
-    assert report["steps"][0]["degraded_reasons"] == []
-    assert "freshness_receipts" not in report
-    assert "freshness_dependencies" not in report
-    assert "queued_refreshes" not in report
-
-
 def test_run_dag_explain_execution_skips_inspect_only_steps(capsys, monkeypatch, tmp_path):
     ran: list[str] = []
     dag = DAG("analysis-materialization", handlers=_TestHandlers({"test:snapshot": lambda: ran.append("snapshot"), "test:git": lambda: ran.append("git")}))
@@ -226,7 +200,6 @@ def test_new_retrospective_artifact_commands_are_registered():
         "observability-status",
         "personal-interest-trace",
         "status",
-        "workflow-mechanics",
     ):
         assert command in result.output
 
@@ -344,7 +317,7 @@ def test_materialize_machine_help_uses_materialization_language():
 
     assert result.exit_code == 0
     assert "--explain-materialization" in output
-    assert "Materialize machine-analysis products" in output
+    assert "Repair machine telemetry facts" in output
 
 
 def test_materialize_current_state_help_exposes_explanation_without_incremental_execution():
@@ -354,40 +327,6 @@ def test_materialize_current_state_help_exposes_explanation_without_incremental_
     assert result.exit_code == 0
     assert "--explain-materialization" in output
     assert "--incremental" not in output
-
-
-def test_below_pressure_export_cli_reports_failed_attempts(monkeypatch):
-    plan_ok = SimpleNamespace(
-        capture_id="ok",
-        episode_kind="load_pressure",
-        severity=1.0,
-        begin=datetime(2026, 5, 1, 12, tzinfo=timezone.utc),
-        end=datetime(2026, 5, 1, 12, 5, tzinfo=timezone.utc),
-    )
-    plan_bad = SimpleNamespace(
-        capture_id="bad",
-        episode_kind="io_pressure",
-        severity=0.9,
-        begin=datetime(2026, 5, 1, 13, tzinfo=timezone.utc),
-        end=datetime(2026, 5, 1, 13, 5, tzinfo=timezone.utc),
-    )
-    exports = [
-        SimpleNamespace(plan=plan_ok, export=SimpleNamespace(errors=())),
-        SimpleNamespace(plan=plan_bad, export=SimpleNamespace(errors=("below-system.csv: No samples found",))),
-    ]
-    monkeypatch.setattr(
-        "lynchpin.analysis.cli.export_below_windows_for_pressure_episodes",
-        lambda **kwargs: exports,
-    )
-
-    result = CliRunner().invoke(
-        build_app(),
-        ["machine-below-export-pressure-windows", "--write"],
-    )
-
-    assert result.exit_code == 1
-    assert "attempted 2 windows; succeeded=1; failed=1" in result.output
-    assert "error: bad: below-system.csv: No samples found" in result.output
 
 
 def test_materialization_log_path_honours_local_root(monkeypatch, tmp_path):

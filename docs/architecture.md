@@ -85,15 +85,14 @@ Machine promotion stops on Python or DuckDB memory exhaustion, including
 lake bootstrap and incremental reads. It records the stage failure rather
 than attempting a larger full scan or treating the retained database as corrupt.
 
-Promoters load canonical rows into typed tables for work, projects, personal
+Promoters load canonical rows into typed tables for projects, personal
 signals, machine state, GitHub/review context, claims, and graph products.
-
-AgentCTL job observations are promoted into the work substrate through the native `agentctl job list --json --all` read route. They retain their source revision, route provenance, and lifecycle caveats while fields absent from that route remain unavailable. This does not make Lynchpin an AgentCTL client for execution: scheduling, cancellation, waiting, and supervision remain outside the source and substrate layers.
 
 Every coherent build has a `refresh_id`. Readers select a materialized refresh
 rather than joining arbitrary generations of tables. Substrate schema changes
 may rebuild the database because source inputs and materialized products remain
-the durable authorities. New databases omit the retired code snapshot tables.
+the durable authorities. New databases omit the retired code snapshot,
+PR topology, work observation, experiment, activation and drill tables.
 Existing databases need no rebuild and retain any historical rows until a
 full schema replacement.
 
@@ -155,8 +154,7 @@ The graph represents facts and qualified relationships such as:
 - project ↔ commit ↔ file/symbol;
 - issue ↔ pull request ↔ commit closure;
 - activity/focus/terminal evidence ↔ logical day;
-- analysis claim ↔ supporting evidence;
-- workload ↔ machine/service context.
+- analysis claim ↔ supporting evidence.
 
 Edges carry provenance and confidence. Weak keyword or temporal proximity
 signals are optional and remain distinguishable from deterministic links.
@@ -180,7 +178,7 @@ The graph, substrate readers, and analysis modules feed:
 - project/code dashboards and maps;
 - personal and machine analysis artifacts;
 - readiness, coverage, and confidence reports;
-- the eight-tool public MCP contract;
+- the seven-tool public MCP contract;
 - explicit materialization and maintenance operations with receipts.
 
 `lynchpin_status(view="materialization")` returns compact product status and
@@ -231,7 +229,7 @@ generation with current inputs for the requested window
 (`substrate_read_freshness`): a full-scope graph build must cover the window,
 and no input visible to it may have changed since publication. A stale window
 that reaches into the trailing span incremental maintenance republishes, or
-past the published end, starts `agentctl job start --if-idle lynchpin converge`.
+past the published end, can request the same rate-limited `converge` job.
 The read is then answered from the published generation, reported as
 `coverage_bound` with its refresh identity and publication time. Changed inputs
 for older history are reported but do not start converge; they need an explicit

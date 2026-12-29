@@ -73,13 +73,11 @@ def isolate_operator_data(
         "LYNCHPIN_SUBSTACK_ROOT": root / "substack",
         "LYNCHPIN_SUBSTACK_DOWNLOADER": root / "substack/sbstck-dl",
         "LYNCHPIN_SINNIX_RUNTIME_INVENTORY_JSON": root / "runtime-inventory.json",
-        "LYNCHPIN_XTASK_HISTORY_DB": root / "xtask-history.db",
         "XDG_DATA_HOME": root / "xdg-data",
     }
     for name, path in isolated_paths.items():
         monkeypatch.setenv(name, str(path))
     monkeypatch.setenv("LYNCHPIN_CLIPBOARD_EXPORT_FILES", "")
-    monkeypatch.setenv("LYNCHPIN_XTASK_HISTORY_ARCHIVE_DBS", "")
     # Live Chromium profiles are discovered under $HOME, not a data root.
     monkeypatch.setenv("LYNCHPIN_CHROME_PROFILE_DBS", "")
     projects_root = root / "projects"

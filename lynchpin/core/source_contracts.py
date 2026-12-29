@@ -97,25 +97,6 @@ SOURCE_CONTRACTS: tuple[SourceContract, ...] = (
         substrate_daily_signal=True,
     ),
     SourceContract(
-        name="agentctl",
-        authority="AgentCTL native JSON job-list observation route",
-        query_surface="lynchpin.sources.agentctl.read_observation_snapshot",
-        materialization_hint="AgentCTL records jobs live; Lynchpin reads only agentctl job list --json --all",
-        required=False,
-        empty="valid",
-        query_mode="substrate",
-        collection_model="continuous",
-        materialization_mode="live",
-        materialization_target="substrate:work_observation",
-        substrate_tables=("work_observation", "work_observation_receipt_ref"),
-        mcp_tools=("lynchpin_machine",),
-        caveats=(
-            "read-only public lifecycle/resource observations; Lynchpin has no AgentCTL execution authority",
-            "the declared operation name is carried from the job-list row; resource columns stay null on this route",
-            "raw argv, prompts, private payloads, logs, and result content remain outside DuckDB",
-        ),
-    ),
-    SourceContract(
         name="activitywatch",
         authority="ActivityWatch live SQLite plus exported backup DBs",
         query_surface="lynchpin.sources.activitywatch",
@@ -444,12 +425,6 @@ SOURCE_CONTRACTS: tuple[SourceContract, ...] = (
         materialization_target="source:machine",
     ),
     SourceContract(
-        name="xtask_history",
-        authority="devkit run history store (runs, stages, test sets and results)",
-        query_surface="lynchpin.sources.xtask_history.iter_invocations",
-        materialization_hint="devkit records this live; no Lynchpin materializer",
-    ),
-    SourceContract(
         name="spotify_daily",
         authority="canonical Spotify stream materialization",
         query_surface="lynchpin.sources.personal_signals.iter_spotify_daily_signals",
@@ -585,7 +560,6 @@ _CONTRACT_CAPABILITIES: dict[str, dict[str, Any]] = {
             "lynchpin_evidence",
             "lynchpin_project",
             "lynchpin_personal",
-            "lynchpin_machine",
             "lynchpin_status",
             "lynchpin_ops",
         ),
@@ -663,7 +637,6 @@ _CONTRACT_CAPABILITIES: dict[str, dict[str, Any]] = {
     },
     "sinnix_runtime_inventory": {
         "collection_model": "metadata",
-        "mcp_tools": ("lynchpin_machine",),
         "caveats": ("runtime inventory is a snapshot, not a time series unless captured repeatedly",),
     },
     "facebook_messenger": {
@@ -707,29 +680,8 @@ _CONTRACT_CAPABILITIES: dict[str, dict[str, Any]] = {
             "machine_service_state", "machine_network_sample",
             "machine_process_io_delta_sample", "machine_process_memory_sample",
             "machine_cgroup_memory_sample", "machine_kill_event",
-            "machine_experiment_run",
         ),
-        "mcp_tools": ("lynchpin_machine", "lynchpin_status", "lynchpin_ops"),
-    },
-    "xtask_history": {
-        "collection_model": "continuous",
-        "substrate_tables": (
-            "work_observation",
-            "work_observation_stage",
-            "work_observation_test_result",
-        ),
-        "caveats": (
-            "devkit xtask run history across projects; observational run and test outcomes, not controlled experiments",
-        ),
-    },
-    "agentctl": {
-        "collection_model": "continuous",
-        "substrate_tables": ("work_observation", "work_observation_receipt_ref"),
-        "mcp_tools": ("lynchpin_machine",),
-        "caveats": (
-            "native job-list responses are lifecycle observations, not a full event history or snapshot",
-            "the route does not publish artifact refs or semantic joins; raw logs and result artifacts remain external",
-        ),
+        "mcp_tools": ("lynchpin_query", "lynchpin_status", "lynchpin_ops"),
     },
     "spotify_daily": {
         "collection_model": "derived",
@@ -830,10 +782,6 @@ PROMOTION_STAGE_CONTRACTS: tuple[StageContract, ...] = (
     StageContract("machine_process_memory_sample", "machine_process_memory_sample", required=False),
     StageContract("machine_cgroup_memory_sample", "machine_cgroup_memory_sample", required=False),
     StageContract("machine_kill_event", "machine_kill_event", required=False),
-    StageContract("machine_experiments", "machine_experiment_run", required=False),
-    StageContract("sinnix_generation", "sinnix_generation", required=False),
-    StageContract("borg_drill_run", "borg_drill_run", required=False),
-    StageContract("work_observations", "work_observation", required=False),
 )
 
 SOURCE_CONTRACT_BY_NAME = {contract.name: contract for contract in SOURCE_CONTRACTS}

@@ -21,14 +21,12 @@ from .substrate_promote_artifacts import promote_artifact_sources
 from .substrate_promote_graph import promote_graph_source
 from .substrate_promote_machine import promote_machine_tables
 from .substrate_promote_personal import promote_personal_sources
-from .substrate_promote_work import promote_work_sources
 from lynchpin.substrate.source_status import (
     MACHINE_SOURCE_IDS,
     SOURCE_COMMITS,
     SOURCE_EVIDENCE_GRAPH,
     SOURCE_FILE_CHANGES,
     SOURCE_MACHINE,
-    SOURCE_MACHINE_EXPERIMENTS,
     SOURCE_MACHINE_GPU,
     SOURCE_MACHINE_NETWORK,
     SOURCE_MACHINE_CGROUP_MEMORY,
@@ -36,9 +34,6 @@ from lynchpin.substrate.source_status import (
     SOURCE_MACHINE_PROCESS_IO_DELTA,
     SOURCE_MACHINE_PROCESS_MEMORY,
     SOURCE_MACHINE_SERVICE_STATE,
-    SOURCE_SINNIX_GENERATION,
-    SOURCE_BORG_DRILL,
-    SOURCE_WORK_OBSERVATIONS,
     SOURCE_PERSONAL_DAILY_SIGNAL,
     SOURCE_SPOTIFY_DAILY,
     SOURCE_SYMBOLS,
@@ -94,7 +89,7 @@ def run_substrate_promote(
 ) -> PromotionRunResult:
     """Promote materialized artifacts and live source families to the substrate.
 
-    JSON artifacts, evidence graph, PR review rows, personal
+    JSON artifacts, evidence graph, personal
     exports, and machine telemetry each preserve their own source-status row.
 
     Returns per-table row counts.
@@ -270,21 +265,6 @@ def _do_promote(
                 counts=counts,
                 selection=selection,
                 write_evidence_graph=write_evidence_graph,
-            ),
-        )
-
-        _run_stage(
-            conn,
-            refresh_id=refresh_id or "",
-            step="promote_work_observations",
-            counts=counts,
-            fn=lambda: promote_work_sources(
-                conn,
-                refresh_id=refresh_id,
-                window_start=window_start,
-                window_end=window_end,
-                counts=counts,
-                selection=selection,
             ),
         )
 
@@ -522,8 +502,4 @@ __all__ = [
     "SOURCE_MACHINE_PROCESS_IO_DELTA",
     "SOURCE_MACHINE_PROCESS_MEMORY",
     "SOURCE_MACHINE_SERVICE_STATE",
-    "SOURCE_MACHINE_EXPERIMENTS",
-    "SOURCE_SINNIX_GENERATION",
-    "SOURCE_BORG_DRILL",
-    "SOURCE_WORK_OBSERVATIONS",
 ]

@@ -532,7 +532,6 @@ def _dataset_builders() -> dict[str, Any]:
         "asciinema": _asciinema_dataset,
         "webhistory": _webhistory_dataset,
         "google_takeout": _google_takeout_dataset,
-        "agentctl": _agentctl_dataset,
         "activitywatch": _activitywatch_dataset,
         "activitywatch_event_index": _activitywatch_event_index_dataset,
         "activitywatch_derived": _activitywatch_derived_dataset,
@@ -572,7 +571,6 @@ def _dataset_builders() -> dict[str, Any]:
         "browser_bookmarks": _bookmarks_dataset,
         "arbtt": _arbtt_dataset,
         "machine": _machine_dataset,
-        "xtask_history": _xtask_history_dataset,
         "spotify_daily": _spotify_daily_dataset,
         "personal_daily_signals": _personal_daily_signals_dataset,
         "temporal_signals": _temporal_signals_dataset,
@@ -3289,94 +3287,6 @@ def _spotify_daily_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
         first_date=_date_from_iso(meta.get("first_date")),
         last_date=_date_from_iso(meta.get("last_date")),
         covered_dates=_manifest_covered_dates(meta),
-        materialization_hint=contract.materialization_hint,
-        reason=reason,
-    )
-
-
-def _xtask_history_dataset(cfg: LynchpinConfig) -> MaterializedDataset:
-    contract = source_contract("xtask_history")
-    path = cfg.xtask_history_db
-    row_count: int | None = None
-    first: date | None = None
-    last: date | None = None
-    if path.exists():
-        try:
-            import sqlite3
-
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            try:
-                row = conn.execute(
-                    "SELECT COUNT(*),"
-                    " strftime('%Y-%m-%d', MIN(started_ms) / 1000, 'unixepoch'),"
-                    " strftime('%Y-%m-%d', MAX(started_ms) / 1000, 'unixepoch') FROM runs"
-                ).fetchone()
-            finally:
-                conn.close()
-            row_count = _int_or_none(row[0]) if row else None
-            first = _date_from_iso(row[1]) if row and row[1] else None
-            last = _date_from_iso(row[2]) if row and row[2] else None
-        except Exception:
-            row_count = None
-    ready = path.exists() and row_count is not None
-    return MaterializedDataset(
-        name="xtask_history",
-        status="ready" if ready else "missing",
-        authority=contract.authority,
-        query_surface=contract.query_surface,
-        materialized_paths=(path,),
-        raw_roots=(path.parent,),
-        row_count=row_count,
-        first_date=first,
-        last_date=last,
-        materialization_hint=contract.materialization_hint,
-        reason="live xtask history SQLite is readable" if ready else f"xtask history SQLite is missing or unreadable at {path}",
-    )
-
-
-def _agentctl_dataset(_cfg: LynchpinConfig) -> MaterializedDataset:
-    """Report the public AgentCTL observation route without materializing it.
-
-    AgentCTL owns the durable job records. Lynchpin only reads the supported
-    native JSON list, so this is a live status check rather than a materializer
-    or a filesystem-backed product.
-    """
-    from .sources.agentctl import (
-        AgentctlObservationContractError,
-        AgentctlObservationUnavailable,
-        read_observation_snapshot,
-    )
-
-    contract = source_contract("agentctl")
-    try:
-        snapshot = read_observation_snapshot()
-    except AgentctlObservationUnavailable as error:
-        status: Status = "missing"
-        observations = ()
-        reason = f"AgentCTL public job-list route is unavailable: {error}"
-    except AgentctlObservationContractError as error:
-        status = "degraded"
-        observations = ()
-        reason = f"AgentCTL public job-list route violates its supported contract: {error}"
-    else:
-        observations = snapshot.observations
-        status = "ready" if observations else "empty"
-        reason = (
-            f"AgentCTL public job-list route returned {len(observations)} observations"
-            if observations
-            else "AgentCTL public job-list route is available but returned no observations"
-        )
-    observed_dates = tuple(row.started_at.date() for row in observations)
-    return MaterializedDataset(
-        name=contract.name,
-        status=status,
-        authority=contract.authority,
-        query_surface=contract.query_surface,
-        materialized_paths=(),
-        raw_roots=(),
-        row_count=len(observations) if status != "missing" else None,
-        first_date=min(observed_dates, default=None),
-        last_date=max(observed_dates, default=None),
         materialization_hint=contract.materialization_hint,
         reason=reason,
     )
