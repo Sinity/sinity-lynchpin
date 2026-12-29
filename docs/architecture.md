@@ -93,7 +93,9 @@ AgentCTL job observations are promoted into the work substrate through the nativ
 Every coherent build has a `refresh_id`. Readers select a materialized refresh
 rather than joining arbitrary generations of tables. Substrate schema changes
 may rebuild the database because source inputs and materialized products remain
-the durable authorities.
+the durable authorities. New databases omit the retired code snapshot tables.
+Existing databases need no rebuild and retain any historical rows until a
+full schema replacement.
 
 The serving database also carries a `publication_id`, distinct from the logical
 promotion `refresh_id`. Every candidate publication changes this ID even when

@@ -205,7 +205,7 @@ DDL_STATEMENTS: tuple[str, ...] = (
     # ────────────────────────────────────────────────────────────────────
     # github_issue — normalized issue metadata + body from github_context
     # ────────────────────────────────────────────────────────────────────
-    # refresh_id='latest' for overwrite semantics (same as code_snapshot_*).
+    # refresh_id='latest' for overwrite semantics.
     """
     CREATE TABLE github_issue (
         project         VARCHAR NOT NULL,
@@ -1273,93 +1273,5 @@ DDL_STATEMENTS = (
         "CREATE INDEX borg_drill_run_started_at ON borg_drill_run(started_at)",
         "CREATE INDEX borg_drill_run_status ON borg_drill_run(status)",
         "CREATE INDEX borg_drill_run_refresh_id ON borg_drill_run(refresh_id)",
-        # ────────────────────────────────────────────────────────────────────
-        # code_snapshot_run — one row per project per chisel materialization run
-        # ────────────────────────────────────────────────────────────────────
-        # Use refresh_id = 'latest' for overwrite semantics: DELETE WHERE
-        # refresh_id = 'latest' then INSERT gives a clean current snapshot.
-        """
-    CREATE TABLE code_snapshot_run (
-        project         VARCHAR NOT NULL,
-        run_at          TIMESTAMPTZ NOT NULL,
-        git_commit      VARCHAR NOT NULL,
-        git_branch      VARCHAR NOT NULL,
-        git_dirty       BOOLEAN NOT NULL DEFAULT FALSE,
-        issues_open     INTEGER,
-        issues_closed   INTEGER,
-        gitlog_commits  INTEGER,
-        xml_valid       BOOLEAN NOT NULL DEFAULT TRUE,
-        elapsed_s       DOUBLE,
-        status          VARCHAR NOT NULL,
-        errors          VARCHAR,
-        output_dir      VARCHAR NOT NULL,
-        total_bytes     BIGINT NOT NULL DEFAULT 0,
-        refresh_id      VARCHAR NOT NULL,
-        materialized_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (project, refresh_id)
-    )
-    """,
-        "CREATE INDEX code_snapshot_run_run_at ON code_snapshot_run(run_at)",
-        "CREATE INDEX code_snapshot_run_project ON code_snapshot_run(project)",
-        "CREATE INDEX code_snapshot_run_refresh_id ON code_snapshot_run(refresh_id)",
-        # ────────────────────────────────────────────────────────────────────
-        # code_snapshot_slice — one row per output file per project
-        # ────────────────────────────────────────────────────────────────────
-        """
-    CREATE TABLE code_snapshot_slice (
-        project         VARCHAR NOT NULL,
-        filename        VARCHAR NOT NULL,
-        kind            VARCHAR NOT NULL,
-        size_bytes      BIGINT NOT NULL DEFAULT 0,
-        path            VARCHAR NOT NULL,
-        refresh_id      VARCHAR NOT NULL,
-        materialized_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (project, filename, refresh_id)
-    )
-    """,
-        "CREATE INDEX code_snapshot_slice_project ON code_snapshot_slice(project)",
-        "CREATE INDEX code_snapshot_slice_kind ON code_snapshot_slice(kind)",
-        "CREATE INDEX code_snapshot_slice_refresh_id ON code_snapshot_slice(refresh_id)",
     ),
-)
-
-
-# Domain table names — used by writers/readers/tests that iterate uniformly.
-DOMAIN_TABLES: tuple[str, ...] = (
-    "commit_fact",
-    "file_change_fact",
-    "symbol_change",
-    "pr_review_row",
-    "spotify_daily",
-    "personal_daily_signal",
-    "operator_day",
-    "title_classification",
-    "activity_content_day",
-    "activity_content_bucket",
-    "activity_title_usage",
-    "sinnix_generation",
-    "borg_drill_run",
-    "machine_metric_sample",
-    "machine_gpu_sample",
-    "machine_service_state",
-    "machine_network_sample",
-    "machine_process_memory_sample",
-    "machine_cgroup_memory_sample",
-    "machine_experiment_run",
-    "work_observation",
-    "work_observation_stage",
-    "work_observation_test_result",
-    "evidence_graph_build",
-    "evidence_node",
-    "evidence_edge",
-    "substrate_source_status",
-    "substrate_run_step",
-    "code_snapshot_run",
-    "code_snapshot_slice",
-    "github_issue",
-    "github_issue_comment",
-    "github_pr",
-    "github_pr_comment",
-    "github_pr_review",
-    "github_pr_review_comment",
 )
