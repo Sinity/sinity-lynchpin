@@ -143,7 +143,7 @@ PUBLIC_TOOLS: tuple[PublicToolSpec, ...] = (
     PublicToolSpec(
         name="lynchpin_personal",
         group="personal",
-        description="Operator, personal signals, health, communications, web, bookmarks, and reports.",
+        description="Personal signals, health, communications, web, bookmarks and reports. Converging actions serve retained products and request background refreshes.",
         effect_mode="converge",
         actions=(
             ActionSpec("daily", "Normalized personal daily signals from one resolved product refresh, with serving identity and per-source coverage states.", "converge", parameters=("start", "end", "source", "limit"), response_kind="personal_daily"),

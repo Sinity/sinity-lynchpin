@@ -124,7 +124,7 @@ def ensure_materialized(
     name: str,
     *,
     window: tuple[date, date] | None = None,
-    budget: Literal["inline", "manual"] = "inline",
+    budget: Literal["inline", "manual", "observed"] = "inline",
     force: bool = False,
     cfg: Any | None = None,
 ) -> "MaterializationResult":
@@ -134,7 +134,7 @@ def ensure_materialized(
     boundary owns the decision and closed-registry execution route.
     """
 
-    if budget not in {"inline", "manual"}:
+    if budget not in {"inline", "manual", "observed"}:
         raise ValueError(f"unsupported materialization budget: {budget}")
 
     audit = _audit()
@@ -160,6 +160,7 @@ def ensure_materialized(
 
     if (
         name == "activity_content"
+        and budget != "observed"
         and audit._product_recently_refreshed(name)
         and not force
     ):
@@ -188,7 +189,7 @@ def ensure_materialized(
         and audit._materialized_enough_for_window(
             before,
             window,
-            recently_refreshed=audit._product_recently_refreshed(name),
+            recently_refreshed=budget != "observed" and audit._product_recently_refreshed(name),
         )
     ):
         return audit._materialization_result(
@@ -239,6 +240,33 @@ def ensure_materialized(
             reason="no transparent materializer is defined for this contract",
             started=started,
             window=window,
+        )
+
+    if budget == "observed":
+        # Decide from the same observation that failed the readiness check.
+        # A second audit could describe a different generation.
+        readable = (
+            before.status != "missing"
+            and bool(before.materialized_paths)
+            and all(path.exists() for path in before.materialized_paths)
+            and bool(audit._first_manifest(before.materialized_paths))
+        )
+        known_gap = before.status == "ready" and audit._gaps_are_known(before, window)
+        reason = before.reason
+        if before.incremental_blocked_reason:
+            reason = before.incremental_blocked_reason
+        elif known_gap:
+            reason = "the scanned interval includes days without a capture"
+        elif before.status == "ready":
+            reason = "product does not cover the requested window"
+        return audit._materialization_result(
+            replace(before, status="ready") if readable else before,
+            status="coverage_bound" if readable else "blocked",
+            changed=False, reason=reason, started=started, window=window,
+            convergeable=not known_gap and not before.incremental_blocked_reason and (
+                PRODUCT_CATALOG[name].window_policy == "unbounded"
+                or (before.first_date is not None and before.last_date is not None)
+            ),
         )
 
     if budget == "manual":

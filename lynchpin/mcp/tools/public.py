@@ -53,13 +53,26 @@ def _public_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, A
         arguments.apply_defaults()
         spec = PUBLIC_TOOL_BY_NAME[name]
         action = public_action_spec(name, str(arguments.arguments.get("action")))
-        if (action or spec).effect_mode != "read":
+        effect = (action or spec).effect_mode
+        background = name == "lynchpin_personal" and effect == "converge"
+        if effect != "read" and not background:
             return fn(*args, **kwargs)
 
-        from lynchpin.materialization import observed_product_reads
+        from lynchpin.materialization import observed_product_reads, request_convergence
 
         with observed_product_reads() as limited:
             result = fn(*args, **kwargs)
+        if background and limited:
+            # Finish reading before requesting a switch. A single incremental
+            # job owns shared dependencies and promotes the resulting facts.
+            from lynchpin.substrate.connection import latest_refresh_failure
+
+            failure = latest_refresh_failure()
+            meta = result.setdefault("meta", {})
+            if any(item.convergeable for item in limited):
+                meta["convergence"] = request_convergence()
+            if failure:
+                meta["last_refresh_failure"] = failure
         return _label_limited_reads(result, limited)
 
     return app.tool(annotations=_tool_annotations(name))(route)
@@ -69,7 +82,7 @@ def _label_limited_reads(result: dict[str, Any], limited: list[Any]) -> dict[str
     if not limited or not isinstance(result.get("meta"), dict):
         return result
     caveats = list(result["meta"].get("materialization_caveats") or ())
-    known = {str(item.get("reason")) for item in caveats}
+    known = {(item.get("name"), item.get("reason")) for item in caveats}
     caveats.extend(
         json_safe({
             "name": item.name,
@@ -80,7 +93,7 @@ def _label_limited_reads(result: dict[str, Any], limited: list[Any]) -> dict[str
             "coverage": item.coverage,
         })
         for item in limited
-        if item.reason not in known
+        if (item.name, item.reason) not in known
     )
     return {**result, "meta": {**result["meta"], "materialization_caveats": caveats}}
 
@@ -858,7 +871,7 @@ def lynchpin_personal(
     offset: int = 0,
     expected_source_revision: str | None = None,
 ) -> dict[str, Any]:
-    """Personal router for signals, bookmarks, and reports."""
+    """Personal queries serve retained rows with caveats and request stale product refreshes in the background."""
     if invalid := _mark_route("lynchpin_personal", action):
         return invalid
     if invalid := _require_view("lynchpin_personal", action, view):

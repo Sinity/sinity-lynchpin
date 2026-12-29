@@ -377,8 +377,7 @@ def _candidate_run_step_evidence(
     ]
 
 
-def _prune_candidate_receipts(canonical: Path) -> tuple[Path, ...]:
-    """Keep only the newest bounded set of validated diagnostic receipts."""
+def _candidate_receipts(canonical: Path) -> list[Path]:
     receipts: list[Path] = []
     for path in canonical.parent.glob(f"{_CANDIDATE_RECEIPT_PREFIX}*.json"):
         attempt_id = path.name.removeprefix(_CANDIDATE_RECEIPT_PREFIX).removesuffix(".json")
@@ -389,6 +388,36 @@ def _prune_candidate_receipts(canonical: Path) -> tuple[Path, ...]:
         ):
             receipts.append(path)
     receipts.sort(key=lambda path: (path.stat().st_mtime_ns, path.name), reverse=True)
+    return receipts
+
+
+def latest_refresh_failure() -> dict[str, object] | None:
+    """Describe the last abandoned attempt since publication, without private errors."""
+    try:
+        canonical = substrate_path()
+        receipts = _candidate_receipts(canonical)
+        if not receipts:
+            return None
+        latest = receipts[0]
+        stamp = latest.stat().st_mtime
+        if canonical.exists() and stamp <= canonical.stat().st_mtime:
+            return None
+        receipt = json.loads(latest.read_text(encoding="utf-8"))
+        return {
+            "attempt": receipt["candidate_attempt_id"],
+            "status": receipt["status"],
+            "recorded_at": datetime.fromtimestamp(stamp, UTC).isoformat(),
+            "failed_steps": [
+                row["step"] for row in receipt["run_steps"] if row.get("status") == "error"
+            ],
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"status": "receipt_unavailable"}
+
+
+def _prune_candidate_receipts(canonical: Path) -> tuple[Path, ...]:
+    """Keep only the newest bounded set of validated diagnostic receipts."""
+    receipts = _candidate_receipts(canonical)
     removed = tuple(receipts[_CANDIDATE_RECEIPT_LIMIT:])
     for path in removed:
         path.unlink()

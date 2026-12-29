@@ -931,12 +931,12 @@ def test_stale_read_carries_the_time_its_data_was_published(tmp_path: Path, monk
     assert "agentctl job start" in caveat["reason"]
 
 
-@pytest.mark.parametrize(("tool", "action", "product"), [
-    ("lynchpin_personal", "media", "spotify_daily"),
-    ("lynchpin_evidence", "confidence", "evidence_graph_substrate"),
+@pytest.mark.parametrize(("tool", "action", "product", "mode"), [
+    ("lynchpin_personal", "media", "spotify_daily", "observed"),
+    ("lynchpin_evidence", "confidence", "evidence_graph_substrate", "converge"),
 ])
-def test_data_queries_refresh_what_they_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, action: str, product: str
+def test_data_queries_use_their_declared_refresh_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, action: str, product: str, mode: str
 ) -> None:
     setup_substrate(tmp_path, monkeypatch)
     from lynchpin import materialization
@@ -952,4 +952,4 @@ def test_data_queries_refresh_what_they_read(
 
     monkeypatch.setattr(materialization, "ensure_materialized", record)
     getattr(public, tool)(action=action)
-    assert requested[product] == "converge"
+    assert requested[product] == mode

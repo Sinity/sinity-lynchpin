@@ -80,26 +80,10 @@ def ensure_substrate_materialized_for_read(
     caller: str,
     window: tuple[date, date] | None = None,
 ) -> dict[str, Any]:
-    """Inspect the substrate product before a read.
+    """Inspect serving coverage and pass limitations to the public response.
 
-    Normal unpinned reads may perform one bounded tail convergence through the
-    materialization boundary. The materialization layer inspects durable graph
-    coverage and source fingerprints, then either reuses the serving generation,
-    publishes a bounded candidate, or reports why explicit maintenance is needed.
-
-    Every caller of this function discards its return value directly (it's
-    called purely for the check, not the payload) — so when the requested
-    window isn't covered by anything promoted, the resulting 'blocked' status
-    (evidence_graph_substrate has no registered materializer; only an
-    explicit `substrate_snapshot` promote can advance it) previously went
-    entirely unobserved and the read proceeded as if nothing were wrong,
-    silently returning whatever partial/empty data the query happened to
-    produce (lynchpin-zoz). Fixed two ways instead of touching every one of
-    those ~40 call sites: this logs a warning immediately, and also records
-    the result via ``_record_materialization_caveat`` into a ContextVar that
-    ``lynchpin.mcp.tools.public._internal_call`` — the single choke point
-    every routed public-tool action passes through — collects and attaches
-    to the response's ``meta.materialization_caveats`` before returning.
+    Many routes only need the side effect of recording a caveat. Keep the
+    caller and requested window with the generation that was inspected.
     """
 
     from lynchpin.materialization import ensure_materialized
@@ -112,8 +96,7 @@ def ensure_substrate_materialized_for_read(
     if result.status not in ("ready", "updated", "pinned"):
         log.warning(
             "mcp.%s: evidence_graph_substrate is not ready for window=%s "
-            "(status=%s reason=%r) — read is proceeding anyway and may "
-            "return partial or empty data without saying so",
+            "(status=%s reason=%r)",
             caller,
             window,
             result.status,
@@ -121,6 +104,8 @@ def ensure_substrate_materialized_for_read(
         )
         _record_materialization_caveat(
             {
+                "name": "evidence_graph_substrate",
+                "as_of": result.source_high_water.get("published_at"),
                 "caller": caller,
                 "window": [d.isoformat() for d in window] if window else None,
                 "status": result.status,

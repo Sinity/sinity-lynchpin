@@ -25,7 +25,7 @@ def _ensure_source_materialized_for_read(
     start: _date | None = None,
     end: _date | None = None,
 ) -> dict[str, Any]:
-    """Refresh the required canonical product before reading its rows."""
+    """Check the required product using the refresh policy of the calling route."""
 
     from lynchpin.materialization import ensure_materialized
     from lynchpin.core.errors import MaterializationError

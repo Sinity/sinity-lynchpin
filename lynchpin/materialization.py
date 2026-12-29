@@ -277,6 +277,7 @@ class MaterializationResult:
     source_high_water: dict[str, str | int | float | None]
     coverage: dict[str, Any]
     diagnostics: tuple[str, ...] = ()
+    convergeable: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -371,22 +372,15 @@ def _observe_product(
     if name == "evidence_graph_substrate":
         result = _ensure_substrate_materialized_for_read(window=window)
     else:
-        result = _ensure_materialized_typed(name, window=window, budget="manual", cfg=cfg)
-        if name == "activitywatch_derived" and result.status == "ready":
-            # The derivative can match its index while the index is behind
-            # the native events, so its own identity alone is not freshness.
+        result = _ensure_materialized_typed(name, window=window, budget="observed", cfg=cfg)
+        if name == "activitywatch_derived" and result.status in {"ready", "coverage_bound"}:
+            # Even a complete derivative can refer to an index behind native events.
             upstream = _observe_product("activitywatch_event_index", window=window, cfg=cfg)
             if upstream.status != "ready":
-                result = replace(result, status="coverage_bound", reason=f"activitywatch_event_index: {upstream.reason}")
-        if result.status in {"blocked", "failed"}:
-            row = _audit_one(name, cfg=cfg)
-            if _product_is_readable(row):
-                result = _materialization_result(
-                    # Describe the days the retained product holds; its status
-                    # and reason already say that it is not current.
-                    replace(row, status="ready"), status="coverage_bound", changed=False,
-                    reason=f"serving the existing product without refreshing it: {row.reason}",
-                    started=datetime.now(timezone.utc), window=window,
+                result = replace(
+                    result, status="coverage_bound",
+                    reason=f"{result.reason}; activitywatch_event_index: {upstream.reason}",
+                    convergeable=result.convergeable or upstream.convergeable,
                 )
     collected = _LIMITED_READS.get()
     if collected is not None and result.status != "ready" and all(
@@ -394,19 +388,6 @@ def _observe_product(
     ):
         collected.append(result)
     return result
-
-
-def _product_is_readable(row: MaterializedDataset) -> bool:
-    """Whether a retained local product exists in full, whatever its age."""
-    from .materializers.catalog import PRODUCT_CATALOG
-
-    return (
-        row.name in PRODUCT_CATALOG
-        and row.status != "missing"
-        and bool(row.materialized_paths)
-        and all(path.exists() for path in row.materialized_paths)
-        and bool(_first_manifest(row.materialized_paths))
-    )
 
 
 def ensure_materialized(
@@ -1022,7 +1003,10 @@ def request_convergence() -> dict[str, Any]:
     try:
         job: Any = json.loads(result.stdout) if result.stdout.strip() else None
     except ValueError:
-        job = result.stdout.strip()[:500]
+        job = None
+    if not isinstance(job, dict):
+        return {"requested": False, "error": "AgentCTL returned no job confirmation"}
+    job = {key: job[key] for key in ("job_id", "task_id", "phase", "skipped", "active") if key in job}
     return {"requested": True, "job": job}
 
 
@@ -1058,7 +1042,7 @@ def _ensure_substrate_materialized_for_read(
         )
     if _PRODUCT_READ_MODE.get() == "observed":
         requested = (
-            f"read only; refresh with `{' '.join(CONVERGE_COMMAND)}`"
+            f"refresh with `{' '.join(CONVERGE_COMMAND)}`"
             if freshness.convergeable
             else "converge cannot republish this window"
         )
@@ -1082,6 +1066,7 @@ def _ensure_substrate_materialized_for_read(
         (substrate_path(),),
         high_water,
         coverage,
+        convergeable=freshness.convergeable,
     )
 
 
@@ -1155,6 +1140,7 @@ def _materialization_result(
     started: datetime,
     window: tuple[date, date] | None,
     diagnostics: tuple[str, ...] = (),
+    convergeable: bool = False,
 ) -> MaterializationResult:
     return MaterializationResult(
         name=row.name,
@@ -1170,6 +1156,7 @@ def _materialization_result(
             end=window[1] if window else None,
         ),
         diagnostics=diagnostics,
+        convergeable=convergeable,
     )
 
 

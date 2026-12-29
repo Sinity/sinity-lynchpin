@@ -203,12 +203,23 @@ Schema setup applies metadata, migrations, tables, indexes and views in one owne
 
 ## Freshness and convergence
 
-CLI, library and MCP `converge` reads may refresh an owned materialized product
-when its contract permits bounded rebuilding. An MCP action declared `read`
-never starts a refresh or `converge`: it serves what exists, and each input
-that is stale, partial or missing appears in `meta.materialization_caveats`
-with its reason, coverage and original build or publication time. The substrate has one convergence route: the AgentCTL
-`converge` operation. An unpinned substrate read compares the published
+CLI and library reads can rebuild bounded products inline. Personal MCP
+queries read the retained products first. For stale, partial or missing inputs,
+`meta.materialization_caveats` gives the reason, coverage and original build
+or publication time when available. Missing products can still prevent an
+answer. A `read` action never requests work.
+
+A personal `converge` action requests one background job after the read if
+incremental maintenance can help. The same AgentCTL `converge` operation
+refreshes shared inputs and publishes the substrate for daily and media
+queries. Its `--if-idle` check covers concurrent requests across clients.
+`meta.convergence` identifies the job, an already active job or a submission
+error. `meta.last_refresh_failure` describes the latest failed candidate since
+publication, including failed steps when recorded. This is evidence about the
+whole job. A failed step may concern a different input. A later query sees
+whatever has successfully published by then.
+
+An unpinned substrate read compares the published
 generation with current inputs for the requested window
 (`substrate_read_freshness`): a full-scope graph build must cover the window,
 and no input visible to it may have changed since publication. A stale window

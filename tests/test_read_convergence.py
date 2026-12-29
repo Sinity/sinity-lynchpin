@@ -734,6 +734,56 @@ def test_observed_read_labels_what_exists(monkeypatch, tmp_path, forbid_writers,
         assert result.coverage["fully_covers_requested_window"] is False
 
 
+@pytest.mark.convergence_request
+@pytest.mark.parametrize("outcome", ["active", "refused", "known_gap"])
+def test_personal_web_reads_once_before_requesting_refresh(monkeypatch, tmp_path, outcome):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from lynchpin.mcp.tools.public import lynchpin_personal
+
+    events = []
+    row = _retained_product(
+        tmp_path, "webhistory", covered_dates=(date(2026, 8, 1), date(2026, 8, 3)),
+        status="ready" if outcome == "known_gap" else "partial", reason="new input",
+    )
+
+    def audit(name, **kwargs):
+        events.append(name)
+        return row
+
+    def visits(**kwargs):
+        assert not kwargs["ensure"]
+        events.append("read")
+        yield SimpleNamespace(timestamp=datetime(2026, 8, 1, 12, tzinfo=timezone.utc), url="https://example.test/")
+
+    def submit(command, **kwargs):
+        assert command == materialization.CONVERGE_COMMAND and "--if-idle" in command
+        events.append("request")
+        if outcome == "refused":
+            raise OSError("queue unavailable")
+        return SimpleNamespace(returncode=0, stdout='{"skipped":true,"active":[42],"path":"private"}')
+
+    monkeypatch.setattr(materialization, "_audit_one", audit)
+    monkeypatch.setattr("lynchpin.sources.web._iter_all_visits", visits)
+    monkeypatch.setattr(materialization.subprocess, "run", submit)
+    result = lynchpin_personal(action="web", start="2026-08-01", end="2026-08-03")
+    assert result["ok"] and result["data"][0]["total_visits"] == 1
+    meta = result["meta"]
+    caveat, = meta["materialization_caveats"]
+    assert caveat["as_of"] == "2026-08-02T04:00:00+02:00"
+    if outcome == "known_gap":
+        assert events == ["webhistory", "read"]
+        assert "convergence" not in meta
+    else:
+        assert events == ["webhistory", "read", "request"]
+        assert caveat["reason"] == "new input"
+        if outcome == "active":
+            assert meta["convergence"]["job"] == {"skipped": True, "active": [42]}
+        else:
+            assert not meta["convergence"]["requested"]
+            assert "queue unavailable" in meta["convergence"]["error"]
+
+
 def test_observed_read_reports_an_index_behind_its_native_events(monkeypatch, tmp_path, forbid_writers):
     rows = {
         "activitywatch_derived": _retained_product(tmp_path, "activitywatch_derived"),
